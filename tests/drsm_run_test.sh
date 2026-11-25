@@ -350,6 +350,16 @@ if grep -q "^${old}" "${H1}"; then fail "history older than HISTORYdays kept"; e
 touch -d "10 days ago" "${H1}"
 HOME="${T}/home" bash "${TOPdir}/bin/purge.sh" > /dev/null 2>&1
 if [ -f "${H1}" ]; then pass "purge.sh keeps the metrics history"; else fail "purge.sh deleted the metrics history"; fi
+# The alert throttle files outlive TEMPfile_age (the 4 hour throttle)
+V="${T}/tmp/var"; mkdir -p "${V}"
+for f in email_alert_dev.timefile email_alert_dev.initfile push_alert_dev.timefile old_email_alert.timefile scratch.tmp; do date +%s > "${V}/${f}"; done
+touch -d "3 hours ago" "${V}"/email_alert_dev.* "${V}/push_alert_dev.timefile" "${V}/scratch.tmp"
+touch -d "2 days ago" "${V}/old_email_alert.timefile"
+HOME="${T}/home" TEMPfile_age=60 bash "${TOPdir}/bin/purge.sh" > /dev/null 2>&1
+if [ -f "${V}/email_alert_dev.timefile" ] && [ -f "${V}/email_alert_dev.initfile" ] && [ -f "${V}/push_alert_dev.timefile" ]; then pass "purge.sh keeps 3 hour old alert throttle files"; else fail "purge.sh deleted alert throttle files: $(ls "${V}")"; fi
+if [ ! -f "${V}/scratch.tmp" ]; then pass "purge.sh still ages off other var files"; else fail "purge.sh kept an old var file"; fi
+if [ ! -f "${V}/old_email_alert.timefile" ]; then pass "purge.sh ages off day old throttle files"; else fail "purge.sh kept a 2 day old throttle file"; fi
+rm -f "${V}"/*_alert*.timefile "${V}"/*_alert*.initfile
 
 echo "== migration"
 rm -f "${T}/hosts/"*.conf

@@ -61,6 +61,14 @@ DEVIATIONS.md D1, D3, D4, D6, D10, D14):
   is missing.
 - `tests/notify_test.sh`.
 
+### Fixed
+
+- `bin/purge.sh` keeps the alert throttle files (`email_alert*.timefile`,
+  `.initfile`, `push_alert*.timefile`) in `VARdir` for a day. They were
+  deleted with the other var files after `TEMPfile_age` (60 minutes),
+  so an error that stayed emailed and pushed about every 2 hours, not
+  every 4.
+
 ## 1.35 - 2026-11-20
 
 ### Added

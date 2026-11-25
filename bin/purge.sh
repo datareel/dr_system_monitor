@@ -50,10 +50,15 @@ fi
 
 source ${CONFIG_FILE}
 
-# Age off $VARdir files
+# Age off $VARdir files. The alert throttle files (email_alert*.timefile
+# and .initfile, push_alert*.timefile) hold the time of the last alert
+# and must outlive the 4 hour throttle, so they are kept for a day.
 if [ -d ${VARdir} ]; then
     echo "Purging ${VARdir}"
-    find ${VARdir} -type f -mmin +${TEMPfile_age} -print -delete &> ${LOGdir}/var_purge.log
+    {
+	find ${VARdir} -type f -mmin +${TEMPfile_age:-60} ! -name '*.timefile' ! -name '*.initfile' -print -delete
+	find ${VARdir} -type f -mmin +1440 \( -name '*.timefile' -o -name '*.initfile' \) -print -delete
+    } &> ${LOGdir}/var_purge.log
 fi
 
 # Age off report files
