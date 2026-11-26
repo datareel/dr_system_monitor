@@ -22,6 +22,60 @@ DEVIATIONS.md D1, D3, D4, D6, D10, D14):
 
 ### Added
 
+- Host status. `STATUS=` in a host file, for every tier: `active` (the
+  default), `standby`, `poweredoff` or `decommissioned`. The runner
+  writes `STATUS:` and `STATUS_SINCE:` header lines and logs each
+  change in `systems/<host>/status.log` (never purged, copied by
+  `drsm_web_sync.sh`); it never changes host files. See PLUGINS.md
+  "Host status".
+  - Standby hosts run every check and keep their reports and metrics
+    history but never alert, offline included. The report adds
+    `INFO - <host> is in standby for 3d 4h: <note>` and the `-e` status
+    report lists them. The dashboard shows their real colours with a
+    "Standby 3d 4h" badge, outside the Error and Warning totals, with
+    a Standby count.
+  - Powered off hosts are tried every run. On: full checks, metrics
+    history, `INFO - <host> is back on, powered off mode` and a
+    "Powered off mode" badge. Off: no plugins, a short report each run
+    with the days off; `POWEREDOFF_WARN_DAYS` (14) is a warning and
+    `POWEREDOFF_ERROR_DAYS` (30) an error, "not patched", on the
+    dashboard only. Never alerts (`POWEREDOFF_ALERTS=yes` alerts while
+    it is on). A Powered off count.
+  - Decommissioned hosts are not run. `bin/purge.sh` keeps their
+    folders and `systems/.decommissioned/`. The dashboard hides them
+    unless "Show decommissioned" is on (`decom=1`, kept in the
+    `drsm_decom` cookie); their host and trends pages open with a
+    "Decommissioned on <date>: <note>" banner, and an agent host that
+    reports again after it was decommissioned says so.
+- Offline hosts: a new dashboard state, Offline, ranked with Error,
+  when the last run found the host down (ping, the collector cannot
+  connect, an old agent report) or its report is older than
+  `OFFLINE_HOURS` (default 4; `~/.drsm.sh`, site file, host file,
+  `$OFFLINEhours` in `drsm.php`). Stale stays for reports between
+  `STALE_MINUTES` and `OFFLINE_HOURS`. Alerts for active hosts are
+  unchanged.
+- Standby and powered off agent hosts (`wra`, `lra`) whose agent report
+  is missing or older than `OFFLINE_HOURS`: the runner skips the `windows/*` or `linux/*`
+  plugins (no checks on old data) and writes
+  `<host> is not reporting, agent report missing for 4h 10m` with the
+  agent report age metric.
+  Active agent hosts run their plugins as before and show Offline on
+  the dashboard.
+- `utils/drsm_host_status.sh`: shows or sets a host's status (dry run
+  unless `--apply`, backs up the host file to `etc/hosts/removed/`),
+  `--note`, `--reuse` (a decommissioned name used again, same history),
+  `--reuse --from org/site/host` (history from another site) and
+  `--fresh` (old folder moved to `systems/.decommissioned/`).
+- The trends page draws labelled dashed lines where a host was
+  decommissioned or reused and does not join the line across them.
+- `utils/drsm_preflight.sh` lists hosts by status and warns for hosts
+  powered off for `POWEREDOFF_ERROR_DAYS` or more.
+  `utils/drsm_remove_host.sh` points to decommissioning when the
+  history should be kept.
+- `site.json` has `offline_hours`, a `status` per host and offline,
+  standby and powered off counts; `host_status.php` adds `status`,
+  `offline`, `status_since` and `power`.
+- `lib/drsm_status.sh`, `tests/host_status_test.sh`.
 - Meters layout for the Organizations page, the default like the
   Overview and the Heat map, with the same Meters | Cards switch and
   cookie: an overall ring per organization in its heading (percent of

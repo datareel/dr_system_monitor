@@ -103,6 +103,8 @@ etc/sites/acme/hq.site        <span class="c"># the hq site of acme</span></code
 <tr><td><code>LINK</code></td><td>A <a href="#links">Site links</a> menu entry, <code>LINK="Menu/Submenu/Name|https://url|tier"</code>. Also in org files</td></tr>
 <tr><td><code>ALERT_EMAIL_&lt;TIER&gt;</code></td><td>Alert addresses for one <a href="#tiers">tier</a> at the site, for example <code>ALERT_EMAIL_DEV</code>, else <code>ALERT_EMAIL</code></td></tr>
 <tr><td><code>STALE_MINUTES</code></td><td>When a host, or the site's monitor host, counts as not reporting, default 60</td></tr>
+<tr><td><code>OFFLINE_HOURS</code></td><td>Hours with no report before a host is offline, default 4, see <a href="admin.html#host-status">Host status</a></td></tr>
+<tr><td><code>POWEREDOFF_WARN_DAYS</code>, <code>POWEREDOFF_ERROR_DAYS</code></td><td>Days off before a powered off host is a warning, then an error, default 14 and 30</td></tr>
 <tr><td><code>COLLECTOR_ID</code></td><td>The monitor host that runs the site. Others skip it. Unset, any monitor host runs it</td></tr>
 </tbody></table></div>
 <p>Any host key or plugin setting in a site file is a default for the site's hosts, read after <code>_defaults.conf</code> and before the host file. <code>GROUP</code> is one too, so a whole site can be a QA or DEV site. A host joins a site with <code>SITE=&lt;org&gt;/&lt;site&gt;</code>, or every host of a monitor host with <code>DRSM_SITE</code> in <code>~/.drsm.sh</code>. IDs use <code>a-z</code>, <code>0-9</code>, <code>_</code> and <code>-</code>.</p>

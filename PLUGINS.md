@@ -180,6 +180,11 @@ core_cpu_TIMEOUT=60
 | `PLATFORM` | `linux` or `windows` |
 | `COLLECTOR` | `ssh`, `local` for the monitor host itself, `wra` for Windows Reporting Agent hosts, `lra` for Linux agent hosts, `none` for probes only |
 | `ENABLED` | `no` skips the host |
+| `STATUS` | Host status: `active` (the default), `standby`, `poweredoff` or `decommissioned`, see [Host status](#host-status) |
+| `STATUS_NOTE` | Note `drsm_run.sh` puts in `status.log` when it logs a `STATUS` changed by hand |
+| `OFFLINE_HOURS` | Hours with no report before the host is offline, default 4 (also a site key and in `~/.drsm.sh`) |
+| `POWEREDOFF_WARN_DAYS`, `POWEREDOFF_ERROR_DAYS` | Days a powered off host can be off before it is a warning, then an error (not patched), default 14 and 30 (also site keys and in `~/.drsm.sh`) |
+| `POWEREDOFF_ALERTS` | `yes` lets a powered off host alert while it is on |
 | `PROBES` | Plugins run from the monitor host against this host |
 | `PLUGINS` | Plugins run on the host |
 | `UPLOADS` | Hook uploads: `auto` (every installed `uploads/<id>` with data for the host), a list of hook IDs, or empty. See [Hook uploads](#hook-uploads) |
@@ -192,10 +197,118 @@ what differs. Files starting with `_` are not hosts.
 
 To stop monitoring a host and remove its reports, run
 `utils/drsm_remove_host.sh <host>` (dry run) and then with `--apply`.
-The host file is saved to `etc/hosts/removed` first.
+The host file is saved to `etc/hosts/removed` first. To keep its
+reports and metrics history, decommission it instead (see
+[Host status](#host-status)).
 
 If `network/ping` fails, the host is reported down and its remote
 plugins are skipped, as the old `system_report.sh` did.
+
+## Host status
+
+`STATUS=` in a host file says how DRSM treats the host. It works for
+every tier (DEV, QA, OPS). `ENABLED=no` still skips a host entirely,
+as before.
+
+| Status | Checks | Alerts | Dashboard |
+| --- | --- | --- | --- |
+| `active` (default) | every run | as always | its state |
+| `standby` | every run, reports and metrics history as for active | never (email, text or push), offline included | real check colours with a "Standby 3d 4h" badge; not in the Error and Warning totals, its own Standby count |
+| `poweredoff` | tried every run; full checks while it is on, a short report while it is off | never (`POWEREDOFF_ALERTS=yes` alerts while it is on) | on: real colours with a "Powered off mode" badge; off: the days off, a warning at `POWEREDOFF_WARN_DAYS`, an error at `POWEREDOFF_ERROR_DAYS`; its own Powered off count |
+| `decommissioned` | never, nothing connects and no report is rewritten | never | grey, with its date; hidden unless "Show decommissioned" is on, in no counts |
+
+The runner writes `STATUS:` and `STATUS_SINCE:` header lines in each
+report and never changes host files. Each host folder keeps the
+changes in `systems/<host>/status.log`, one tab separated line each:
+
+```
+<epoch>	<active|standby|poweredoff|decommissioned|on|off|reused>	<note>
+```
+
+When the host file's `STATUS` differs from the last status line, the
+run adds a line with the run time (and `STATUS_NOTE`, if set). `on`
+and `off` are a powered off host found on or off, `reused` a
+decommissioned name used again. `status.log` is never purged, and
+`drsm_web_sync.sh` copies it with the reports.
+
+**Offline.** A host is offline on the dashboard (state Offline, ranked
+with Error) when the last run found it offline: `network/ping` failed,
+the collector cannot connect, or an agent host's agent report is
+missing or older than `OFFLINE_HOURS`; or when its report is older
+than `OFFLINE_HOURS` (default 4, from the host file, the site file or
+`~/.drsm.sh`). Stale stays for reports older than `STALE_MINUTES` but
+newer than `OFFLINE_HOURS`. Alerts for active hosts are unchanged: a
+failed ping or SSH login is an error as before.
+
+**Agent hosts** (`wra`, `lra`) in standby or powered off: when the agent
+report is missing or older than `OFFLINE_HOURS`, the runner skips the `windows/*` or
+`linux/*` plugins, so nothing is checked on old data, and writes one
+line, for example
+`ERROR - web1 is not reporting, agent report missing for 4h 10m`,
+and the agent report age metric (`lra_report_age_seconds`,
+`wra_report_age_seconds`) for the dashboard and `host_status.php`. A
+host that never sent a report is still left to `windows/checkin` or
+`linux/checkin`.
+An active agent host still runs its plugins on the last agent report
+as before (`windows/checkin` and `linux/checkin` warn at 48 hours and
+alert at 15 days), and the dashboard shows it Offline after
+`OFFLINE_HOURS`.
+
+**Standby** hosts run every check and keep their reports and metrics
+history, but are left out of the errors that alert. Their report adds
+`INFO - web1 is in standby for 3d 4h: <note>`, and the group report
+(`drsm_run.sh -e` status report) lists them with the time in standby.
+
+**Powered off** hosts are tried like active hosts on every run (ping
+and the collector for SSH and local hosts, a recent agent report for
+agent hosts). On: full checks, metrics history, and
+`INFO - web1 is back on, powered off mode`. Off: no plugins, and a
+short report every run (so never stale or offline) with the days off,
+counted from the last run that found it on, else from when it was set
+to powered off:
+
+```
+INFO - web1 is powered off for 9 days
+WARNING - web1 has been powered off for 15 days and is not patched.   (POWEREDOFF_WARN_DAYS, 14)
+ERROR - web1 has been powered off for 31 days and is not patched.     (POWEREDOFF_ERROR_DAYS, 30)
+```
+
+These two are for the dashboard only (they count in its Warning and
+Error totals) and never alert. `utils/drsm_preflight.sh` warns for
+hosts powered off for `POWEREDOFF_ERROR_DAYS` or more.
+
+**Decommissioned** hosts are skipped entirely; the run logs one INFO
+line. `bin/purge.sh` keeps every file of a `systems/<host>/` whose
+`status.log` ends in `decommissioned`, and of `systems/.decommissioned/`.
+The host page and the trends page still open, with a banner
+"Decommissioned on <date>: <note>". An agent host that sends a new
+report after it was decommissioned shows
+"<host> reported again after it was decommissioned"; nothing else
+changes.
+
+### utils/drsm_host_status.sh
+
+Shows or sets the status. It is a dry run unless `--apply`, and saves
+the host file to `etc/hosts/removed/` before it changes it.
+
+```
+$ utils/drsm_host_status.sh web1                                      # status and since when
+$ utils/drsm_host_status.sh --note "summer, lab closed" web1 standby  # dry run
+$ utils/drsm_host_status.sh --apply --note "summer, lab closed" web1 standby
+$ utils/drsm_host_status.sh --apply --note "retired" web1 decommissioned
+$ utils/drsm_host_status.sh --apply --reuse web1 active               # same name, same history
+$ utils/drsm_host_status.sh --apply --reuse --from acme/hq/web1 web1 active   # history from another site
+$ utils/drsm_host_status.sh --apply --fresh web1 active               # same name, new host
+```
+
+`--reuse` logs `reused` and continues the same folder and
+`metrics_history.tsv`. `--reuse --from org/site/host` moves the metrics
+history, archive and `status.log` from that site's folder (the host
+moved sites), and what is left of that folder to its site's
+`systems/.decommissioned/`. `--fresh` moves the old folder aside to
+`systems/.decommissioned/<host>_<date>/` and starts a new one. Nothing
+is deleted. The trends page draws a labelled dashed line at each
+decommission and reuse and does not join the line across them.
 
 ## Ansible inventory
 
@@ -278,6 +391,8 @@ etc/sites/acme/hq.site        the hq site of acme
 | `LINK` | A Site links menu entry, `LINK="Menu/Submenu/Name\|https://url\|tier"`, see [Site links](#site-links). Also in org files |
 | `ALERT_EMAIL_<TIER>` | Alert addresses for one tier at the site, for example `ALERT_EMAIL_DEV`, else `ALERT_EMAIL` |
 | `STALE_MINUTES` | When a host report or the site's monitor host counts as not reporting, default 60 |
+| `OFFLINE_HOURS` | Hours with no report before a host is offline, default 4, see [Host status](#host-status) |
+| `POWEREDOFF_WARN_DAYS`, `POWEREDOFF_ERROR_DAYS` | Days off before a powered off host is a warning, then an error, default 14 and 30 |
 | `COLLECTOR_ID` | The monitor host that runs the site, see below |
 
 Any host key or plugin setting in a site file is a default for the

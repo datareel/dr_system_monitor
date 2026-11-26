@@ -90,6 +90,8 @@ PUSH_QA_HOURS="Mon-Fri 08:00-17:00"</code></pre>
 EMAIL_DEV_HOURS="8x5"
 EMAIL_QA_HOURS="8x5"</code></pre>
 <p><code>EMAIL_PROD_HOURS</code> (or <code>EMAIL_OPS_HOURS</code>) holds production emails the same way, unset is <code>24x7</code>. Production errors still push at any time, and that push starts the 4 hour throttle the email shares. DEV and QA push hours are separate settings and work as before. <code>utils/drsm_preflight.sh</code> checks the values.</p>
+<h3 id="host-status">Standby and powered off hosts</h3>
+<p>Hosts with <code>STATUS=standby</code> or <code>STATUS=poweredoff</code> in their host file never send an alert (email, text or push), whatever they find, offline included; their reports and the dashboard still show it. <code>POWEREDOFF_ALERTS=yes</code> lets a powered off host alert while it is on. A decommissioned host is not checked at all. Active hosts alert exactly as before. See <a href="admin.html#host-status">Host status</a>.</p>
 <h3 id="site-alerts">Per site and per tier addresses</h3>
 <p>With <a href="plugins.html#sites">organizations and sites</a>, <code>ALERT_EMAIL</code> in a site file sends that site's alerts to its own addresses in place of <code>EMAILlist</code>, and the subject names the site. <code>ALERT_EMAIL_DEV</code>, <code>ALERT_EMAIL_QA</code> and <code>ALERT_EMAIL_OPS</code> go further and give each <a href="plugins.html#tiers">tier</a> its own addresses, falling back to <code>ALERT_EMAIL</code>. Each site has its own 4 hour throttle. OPS (production) alerts send texts and push alerts at any time, DEV and QA alerts only inside their <a href="#pushhours">push hours</a>.</p>
 <pre><code><span class="c"># etc/sites/acme/hq.site</span>

@@ -24,7 +24,7 @@
 <div class="layout">
   <nav class="sidebar" aria-label="Documentation">
 
-    <h4>Get started</h4><a href="index.html">Overview</a><a href="install.html">Install and set up</a><a href="deployment.html">Deployment setups</a><h4>Using DRSM</h4><a href="dashboard.html">Web dashboard</a><a href="plugins.html">Plugins</a><a href="alerts.html">Thresholds and alerts</a><a href="databases.html">MySQL and Postgres</a><a href="admin.html" class="active" aria-current="page">Day-to-day admin</a><div class="toc"><a href="#daily">Every day</a><a href="#add">Add a host</a><a href="#remove">Remove a host</a><a href="#levels">Change a threshold</a><a href="#messages">Status messages</a><a href="#scripts">Your own scripts</a><a href="#security">Security</a><a href="#upgrade">Upgrade</a><a href="#trouble">Troubleshooting</a></div><a href="ai-assistants.html">AI assistants</a><h4>Reference</h4><a href="changelog.html">What's new</a><h4>Links</h4><a href="https://datareel.com/drsm/dashboard/">Live demo</a><a href="https://datareel.com/downloads/drsm/">Downloads</a><a href="https://datareel.com/contact.php">Report an issue</a>
+    <h4>Get started</h4><a href="index.html">Overview</a><a href="install.html">Install and set up</a><a href="deployment.html">Deployment setups</a><h4>Using DRSM</h4><a href="dashboard.html">Web dashboard</a><a href="plugins.html">Plugins</a><a href="alerts.html">Thresholds and alerts</a><a href="databases.html">MySQL and Postgres</a><a href="admin.html" class="active" aria-current="page">Day-to-day admin</a><div class="toc"><a href="#daily">Every day</a><a href="#add">Add a host</a><a href="#remove">Remove a host</a><a href="#host-status">Host status</a><a href="#levels">Change a threshold</a><a href="#messages">Status messages</a><a href="#scripts">Your own scripts</a><a href="#security">Security</a><a href="#upgrade">Upgrade</a><a href="#trouble">Troubleshooting</a></div><a href="ai-assistants.html">AI assistants</a><h4>Reference</h4><a href="changelog.html">What's new</a><h4>Links</h4><a href="https://datareel.com/drsm/dashboard/">Live demo</a><a href="https://datareel.com/downloads/drsm/">Downloads</a><a href="https://datareel.com/contact.php">Report an issue</a>
   
   </nav>
   <main class="content" id="main">
@@ -57,6 +57,29 @@
 <span class="p">$ </span>~/drsm/utils/drsm_remove_host.sh --apply web2
 <span class="p">$ </span>~/drsm/utils/drsm_remove_host.sh --apply -f retired.txt   # one host per line</code></pre>
 <p>This removes the host file (a copy goes to <code>etc/hosts/removed</code>) and its reports. A host that comes from Ansible is removed from Ansible; with <code>ANSIBLE_EXCLUSIVE=yes</code> its checks stop at once, and <code>drsm_remove_host.sh</code> clears its old reports.</p>
+<p>To stop checking a host but keep its reports and trends history, <a href="#host-status">decommission it</a> instead.</p>
+
+<h2 id="host-status">Host status: standby, powered off, decommissioned</h2>
+<p><code>STATUS=</code> in a host file, for any tier: <code>active</code> (the default), <code>standby</code>, <code>poweredoff</code> or <code>decommissioned</code>. Set it with <code>utils/drsm_host_status.sh</code>, which shows a dry run, saves the host file to <code>etc/hosts/removed</code> and logs the change with your note, or edit the host file by hand: the next run logs it. <code>ENABLED=no</code> still skips a host as before.</p>
+<pre><code><span class="p">$ </span>~/drsm/utils/drsm_host_status.sh web2                                   # status and since when
+<span class="p">$ </span>~/drsm/utils/drsm_host_status.sh --note "spare for web1" web2 standby   # dry run
+<span class="p">$ </span>~/drsm/utils/drsm_host_status.sh --apply --note "spare for web1" web2 standby
+<span class="p">$ </span>~/drsm/utils/drsm_host_status.sh --apply --note "lab laptop" lab3 poweredoff
+<span class="p">$ </span>~/drsm/utils/drsm_host_status.sh --apply --note "retired" web2 decommissioned</code></pre>
+<table>
+<thead><tr><th>Status</th><th>What DRSM does</th></tr></thead>
+<tbody>
+<tr><td><code>standby</code></td><td>Runs every check and keeps the reports and metrics history, but never alerts (email, text or push), offline included. The report says <code>INFO - web2 is in standby for 3d 4h: spare for web1</code>, and the <code>-e</code> status report lists the standby hosts.</td></tr>
+<tr><td><code>poweredoff</code></td><td>Tries the host every run. On: full checks and <code>INFO - lab3 is back on, powered off mode</code>. Off: no checks, a short report with the days off; a warning at 14 days and an error at 30 days, <em>not patched</em>, on the dashboard only. Never alerts; <code>POWEREDOFF_ALERTS=yes</code> in the host file alerts while it is on.</td></tr>
+<tr><td><code>decommissioned</code></td><td>Not run at all. <code>bin/purge.sh</code> keeps its reports and history. Hidden on the dashboard unless <em>Show decommissioned</em> is on.</td></tr>
+</tbody>
+</table>
+<p>Each change is a line in <code>systems/&lt;host&gt;/status.log</code>, which is never purged. <code>OFFLINE_HOURS</code> (4), <code>POWEREDOFF_WARN_DAYS</code> (14) and <code>POWEREDOFF_ERROR_DAYS</code> (30) are in <code>~/.drsm.sh</code>, and a site file or host file can set them. <code>utils/drsm_preflight.sh</code> lists the hosts by status and warns for hosts powered off for 30 days or more.</p>
+<h3>Use a decommissioned name again</h3>
+<pre><code><span class="p">$ </span>~/drsm/utils/drsm_host_status.sh --apply --reuse web2 active                   # same host, same history
+<span class="p">$ </span>~/drsm/utils/drsm_host_status.sh --apply --reuse --from acme/hq/web2 web2 active   # it moved from site acme/hq
+<span class="p">$ </span>~/drsm/utils/drsm_host_status.sh --apply --fresh web2 active                   # a new host with the old name</code></pre>
+<p><code>--reuse</code> keeps the same report folder and metrics history; <code>--from</code> brings the history, archive and <code>status.log</code> from the other site's folder. <code>--fresh</code> moves the old folder to <code>systems/.decommissioned/web2_&lt;date&gt;/</code>. Nothing is deleted. The trends page marks each decommission and reuse with a dashed line. See <a href="plugins.html">PLUGINS.md, Host status</a> for every detail.</p>
 
 <h2 id="levels">Change a threshold</h2>
 <p>Every plugin setting has a default in <code>plugins/&lt;category&gt;/&lt;name&gt;/plugin.conf</code>. Override it for all hosts in <code>etc/hosts/_defaults.conf</code>, for a site in its site file, or for one host in its host file, as <code>&lt;category&gt;_&lt;name&gt;_&lt;SETTING&gt;=value</code>:</p>

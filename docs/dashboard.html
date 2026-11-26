@@ -46,6 +46,14 @@
 <figure><img src="images/overview.png" width="1400" height="900" loading="lazy" alt="Overview page in the dark theme"><figcaption>Dark theme</figcaption></figure>
 <figure><img src="images/overview_light.png" width="1400" height="900" loading="lazy" alt="Overview page in the light theme"><figcaption>Light theme</figcaption></figure>
 </div>
+<h3 id="host-status">Offline, standby, powered off and decommissioned hosts</h3>
+<ul>
+<li><strong>Offline</strong> (red, ranked with Error): the last run found the host down (no ping answer, the collector cannot connect, or an agent host's agent report is missing or older than <code>OFFLINE_HOURS</code>), or its report is older than <code>OFFLINE_HOURS</code>, default 4. <strong>Stale</strong> is a report older than the stale time but newer than that. Offline hosts count in the Error total, and the Error counter says how many are offline.</li>
+<li><strong>Standby</strong>: the host's real check colours with a <em>Standby 3d 4h</em> badge. Standby hosts are not in the Error and Warning totals, the banner or <em>Needs attention</em>; they have their own Standby count.</li>
+<li><strong>Powered off</strong>: while it is on, its real colours with a <em>Powered off mode</em> badge; while it is off, the days off, a warning at 14 days and an error at 30 days (<em>not patched</em>), which count in the Warning and Error totals. It has its own Powered off count.</li>
+<li><strong>Decommissioned</strong>: grey with its date, never stale or offline, in no counts, and hidden on the Overview, Heat map, Organizations and Hosts pages unless <strong>Show decommissioned</strong> is on (kept in a cookie, like the tier filter). Its host and trends pages still open, with the banner <em>Decommissioned on &lt;date&gt;: &lt;note&gt;</em>.</li>
+</ul>
+<p>The trends page draws a labelled dashed line where a host was decommissioned or its name reused, and does not join the line across them. <code>php/host_status.php</code> adds <code>status</code>, <code>offline</code> and, for a powered off host, <code>power</code> to its JSON. See <a href="admin.html#host-status">Host status</a> to set a host's status.</p>
 
 <h2 id="orgs">Organizations and sites</h2>
 <p>With hosts in more than one <a href="plugins.html#sites">site</a>, an <strong>Organizations</strong> page leads the menu. Each organization lists its sites, worst first. Each site card shows the worst state on a colored edge, host counts by state, a tile per host (select one for its report), and the monitor host that runs the site with the time it last reported. A site whose monitor host has stopped gets a <strong>Collector not reporting</strong> banner. <strong>Resource use</strong> colors each tile by the host's busiest resource instead.</p>

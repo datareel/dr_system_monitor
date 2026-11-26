@@ -64,13 +64,35 @@ the same prefix when you run a script by hand.
 
 - `etc/sites/<org>.org` (NAME, CONTACT, LINK) and
   `etc/sites/<org>/<site>.site` (NAME, LOCATION, TZ, ALERT_EMAIL,
-  ALERT_EMAIL_<TIER>, STALE_MINUTES, COLLECTOR_ID, LINK, and host
-  defaults). A host joins a site with `SITE=<org>/<site>`.
+  ALERT_EMAIL_<TIER>, STALE_MINUTES, OFFLINE_HOURS, POWEREDOFF_WARN_DAYS,
+  POWEREDOFF_ERROR_DAYS, COLLECTOR_ID, LINK, and host defaults). A host joins a site with `SITE=<org>/<site>`.
 - A single-site install uses `etc/sites/default/default.site` for its
   name and links.
 - Links: `LINK="Menu/Submenu/Name|https://url|tier"`. Each `/` makes a
   submenu, http and https only, tier optional. They show in the Site
   links menu after the next run.
+
+## Host status
+
+- `STATUS=` in a host file: `active` (default), `standby` (checks, no
+  alerts), `poweredoff` (tried every run, no alerts, warning at 14 and
+  error at 30 days off on the dashboard) or `decommissioned` (not run,
+  history kept). Each change is a line in
+  `systems/<host>/status.log`, never purged.
+- Set it with `utils/drsm_host_status.sh [--note "text"] <host>
+  <status>` (dry run), then with `--apply`; it backs up the host file
+  to `etc/hosts/removed/`. `utils/drsm_host_status.sh <host>` shows
+  the status and since when. A decommissioned name used again:
+  `--reuse <host> active` (same history), `--reuse --from
+  org/site/host` (history from another site) or `--fresh <host>
+  active` (old folder moved to `systems/.decommissioned/`).
+- To stop monitoring a host but keep its history, decommission it
+  rather than `drsm_remove_host.sh`.
+- `OFFLINE_HOURS` (default 4) in `~/.drsm.sh`, a site file or a host
+  file: hours with no report before a host is Offline on the
+  dashboard.
+- `utils/drsm_preflight.sh` lists hosts by status and warns for hosts
+  powered off for 30 days or more.
 
 ## Status messages
 
@@ -113,6 +135,10 @@ items), `$EXTreports` (reports from your own scripts), `$AUTH...`
 3. "Not reporting" / Stale: the report is older than `$STALEminutes`
    (or the site's `STALE_MINUTES`). Check cron and the run log in
    `$LOGdir/drsm_run*.log`.
+   Offline: the last run found it down (ping, SSH, an old agent
+   report) or the report is older than `OFFLINE_HOURS` (default 4).
+   A Standby or Powered off badge means it never alerts (see Host
+   status).
 4. Run it by hand: `drsm_run.sh -n -H <host> -v`.
 5. A plugin is UNKNOWN when a command in its `REQUIRES` is missing on
    the host.
