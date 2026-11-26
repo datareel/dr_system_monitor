@@ -36,6 +36,15 @@
   --unk: #64748b;
   --unk-bg: rgba(100, 116, 139, .2);
   --unk-ink: #94a3b8;
+  --standby: #0ea5e9;
+  --standby-bg: rgba(14, 165, 233, .15);
+  --standby-ink: #7dd3fc;
+  --poweredoff: #6366f1;
+  --poweredoff-bg: rgba(99, 102, 241, .16);
+  --poweredoff-ink: #a5b4fc;
+  --decom: #6b7280;
+  --decom-bg: rgba(107, 114, 128, .18);
+  --decom-ink: #9ca3af;
   --none: #1b2640;
 
   --h0: #134e4a;
@@ -79,6 +88,12 @@
   --stale-bg: rgba(168, 85, 247, .12);
   --unk-ink: #475569;
   --unk-bg: rgba(100, 116, 139, .14);
+  --standby-ink: #0369a1;
+  --standby-bg: rgba(14, 165, 233, .12);
+  --poweredoff-ink: #4338ca;
+  --poweredoff-bg: rgba(99, 102, 241, .12);
+  --decom-ink: #4b5563;
+  --decom-bg: rgba(107, 114, 128, .14);
   --none: #edf1f7;
   --h0: #99f6e4;
   --h1: #4ade80;
@@ -116,6 +131,12 @@
     --stale-bg: rgba(168, 85, 247, .12);
     --unk-ink: #475569;
     --unk-bg: rgba(100, 116, 139, .14);
+    --standby-ink: #0369a1;
+    --standby-bg: rgba(14, 165, 233, .12);
+    --poweredoff-ink: #4338ca;
+    --poweredoff-bg: rgba(99, 102, 241, .12);
+    --decom-ink: #4b5563;
+    --decom-bg: rgba(107, 114, 128, .14);
     --none: #edf1f7;
     --h0: #99f6e4;
     --h1: #4ade80;
@@ -1045,3 +1066,27 @@ td > .tier:first-child { margin-left: 0; }
 .m-res-h { max-width: 100%; font-size: .7rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .m-res summary > .badge { align-self: flex-start; }
 .m-grp h2 a { color: inherit; } .m-grp h2 a:hover { color: var(--accent); }
+
+/* ---------- Host status: standby, powered off, decommissioned ---------- */
+
+.standby { --tone: var(--standby); --tone-bg: var(--standby-bg); --tone-ink: var(--standby-ink); }
+.poweredoff { --tone: var(--poweredoff); --tone-bg: var(--poweredoff-bg); --tone-ink: var(--poweredoff-ink); }
+.decom { --tone: var(--decom); --tone-bg: var(--decom-bg); --tone-ink: var(--decom-ink); }
+.hstatus {
+  display: inline-flex; align-items: center; margin-left: 6px;
+  padding: 2px 8px; border-radius: 999px; border: 1px dashed var(--tone);
+  background: var(--tone-bg); color: var(--tone-ink);
+  font-size: .72rem; font-weight: 700; white-space: nowrap; vertical-align: middle;
+}
+.kpi.standby { --tone: var(--standby); } .kpi.poweredoff { --tone: var(--poweredoff); }
+.hero.decom { --tone: var(--decom); --tone-bg: var(--decom-bg); }
+.card.decom, .alert.decom { opacity: .75; }
+.cell.decom, .m-c.decom { --tone: var(--decom); background: var(--decom); opacity: .5; }
+.sicon.decom { color: var(--decom); }
+.m-legend i.decom { background: var(--decom); }
+.decom-toggle { align-self: center; font-size: .8rem; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.decom-toggle:hover { color: var(--accent); }
+.decom-toggle[aria-pressed="true"] { color: var(--accent); }
+.trend-svg .mark line { stroke: var(--decom-ink); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.trend-svg .mark.reused line { stroke: var(--standby); }
+.trend-svg .mark text { fill: var(--text-2); font-size: 10px; font-family: var(--font); }

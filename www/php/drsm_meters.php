@@ -237,13 +237,20 @@ function drsm_meter_hosts_item($title, $hosts, $href = "", $multi = false)
   $c = drsm_meter_counts();
   $state = "OK";
   foreach($hosts as $hst) {
-    $st = isset($c[$hst["state"]]) ? $hst["state"] : "UNKNOWN";
-    $c[$st]++;
-    $state = drsm_worst($state, $st);
+    $st = (isset($c[$hst["state"]]) || $hst["state"] == "OFFLINE" || $hst["state"] == "DECOMMISSIONED") ? $hst["state"] : "UNKNOWN";
+    $stx = drsm_status_text($hst);
+    // Standby and decommissioned hosts show their colours but are in no
+    // counts, offline hosts count as errors
+    $cs = drsm_count_state($hst);
+    if($cs != "") {
+      $cs = isset($c[$cs]) ? $cs : "UNKNOWN";
+      $c[$cs]++;
+      $state = drsm_worst($state, $cs);
+    }
     if($hst["time"] > $it["time"]) $it["time"] = $hst["time"];
     $u = drsm_host_url("readreport.php", $hst);
-    if($st != "OK") $it["hosts"][] = array("name" => $hst["name"] . ($multi ? " (" . drsm_site_label($hst["site"]) . ")" : ""), "state" => $st, "href" => $u);
-    $it["all"][] = array("t" => $hst["name"], "s" => $st, "h" => $u, "g" => $title);
+    if($st != "OK") $it["hosts"][] = array("name" => $hst["name"] . ($multi ? " (" . drsm_site_label($hst["site"]) . ")" : "") . ($stx != "" ? ", " . $stx : ""), "state" => $st, "href" => $u);
+    $it["all"][] = array("t" => $hst["name"] . ($stx != "" ? ", " . $stx : ""), "s" => $st, "h" => $u, "g" => $title, "x" => ($cs == ""));
   }
   usort($it["hosts"], function($a, $b) {
     $d = drsm_state_rank($b["state"]) - drsm_state_rank($a["state"]);
@@ -370,13 +377,15 @@ function drsm_meter_tiles($hosts, $groupreports, $sites, $kinds = null)
             $st = isset($it["counts"][$p["state"]]) ? $p["state"] : "UNKNOWN";
             // A check on a host that stopped reporting is not current
             if($hst["stale"] && $st == "OK") $st = "STALE";
-            $it["counts"][$st]++;
-            $it["state"] = ($it["state"] == "") ? $st : drsm_worst($it["state"], $st);
+            if(drsm_count_state($hst) != "") {
+              $it["counts"][$st]++;
+              $it["state"] = ($it["state"] == "") ? $st : drsm_worst($it["state"], $st);
+            }
             if($hst["time"] > $it["time"]) $it["time"] = $hst["time"];
             $u = drsm_host_url("readreport.php", $hst) . "#" . drsm_plugin_anchor($id);
             $tip = count($p["msgs"]) ? " - " . implode(" | ", array_slice($p["msgs"], 0, 3)) : "";
             if($st != "OK") $it["hosts"][] = array("name" => $hst["name"] . ($multi ? " (" . drsm_site_label($hst["site"]) . ")" : ""), "state" => $st, "href" => $u);
-            $t["cells"][] = array("t" => $hst["name"] . " " . $id . $tip, "s" => $st, "h" => $u, "g" => $hst["name"]);
+            $t["cells"][] = array("t" => $hst["name"] . " " . $id . $tip, "s" => $st, "h" => $u, "g" => $hst["name"], "x" => (drsm_count_state($hst) == ""));
           }
           drsm_meter_add($t, $it);
         }

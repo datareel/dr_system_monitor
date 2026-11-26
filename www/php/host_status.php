@@ -40,7 +40,12 @@ reads it must be listed in $AUTHnetworks.
 
   php/host_status.php?n=<host>[&site=<org>/<site>]
 
-  {"host":"drworkstation2","site":"default/default","time":1792982895,"age_secs":61,"state":"OK","stale":false}
+  {"host":"drworkstation2","site":"default/default","time":1792982895,"age_secs":61,"state":"OK","stale":false,"offline":false,"status":"active"}
+
+status is the host status (active, standby, poweredoff, decommissioned),
+with status_since, and power (on or off) for a powered off host. state
+is OFFLINE for a host the last run found offline or that has not
+reported for OFFLINE_HOURS.
 
 n can also be <org>/<site>/<host>. Unknown hosts get a 404 with
 {"error":"not found"}. A plain name found in more than one site gets a
@@ -84,8 +89,12 @@ $out = array(
   "time" => (int)$hst["time"],
   "age_secs" => time() - (int)$hst["time"],
   "state" => (string)$hst["state"],
-  "stale" => (bool)$hst["stale"]
+  "stale" => (bool)$hst["stale"],
+  "offline" => (bool)$hst["offline"],
+  "status" => (string)$hst["status"]
 );
+if($hst["status_since"]) $out["status_since"] = (int)$hst["status_since"];
+if($hst["power"] != "") $out["power"] = (string)$hst["power"];
 // The host's own agent (Linux / Windows reporting agent): "time" above is when the dashboard last ran the
 // host's checks, every run whether the agent reported or not, so for an agent host age_secs never grows past
 // the run interval. The checkin plugins record the agent report's age at that run; add the time since the run.
@@ -98,6 +107,11 @@ foreach(array("lra_report_age_seconds", "wra_report_age_seconds") as $mname) {
     $out["agent_time"] = time() - $agent_age;
     break;
   }
+}
+// An agent host whose plugins were skipped, agent report too old: the agent time drsm_run.sh kept
+if(!isset($out["agent_age_secs"]) && isset($hst["agent_time"])) {
+  $out["agent_age_secs"] = max(0, time() - (int)$hst["agent_time"]);
+  $out["agent_time"] = (int)$hst["agent_time"];
 }
 echo json_encode($out) . "\n";
 

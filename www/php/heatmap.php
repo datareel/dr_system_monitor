@@ -74,7 +74,8 @@ $alltiers = drsm_tiers($hosts);
 $tier = drsm_tier_from_request();
 $hosts = drsm_tier_filter($hosts, $tier);
 $overall = "OK";
-foreach($hosts as $hst) $overall = drsm_worst($overall, $hst["state"]);
+// Standby and decommissioned hosts do not set the page state
+foreach($hosts as $hst) { $cs = drsm_count_state($hst); if($cs != "") $overall = drsm_worst($overall, $cs); }
 
 // Worst hosts first, so problems are at the top of the map
 if($sortby == "state") uasort($hosts, "drsm_cmp_worst");
@@ -99,6 +100,7 @@ function drsm_heat_row_head($hst, $hurl, $showsite)
 {
   return "<th scope=\"row\"><a href=\"" . h($hurl) . "\"><span class=\"dot-lg " . h(drsm_state_class($hst["state"])) . "\" aria-hidden=\"true\"></span><span class=\"truncate\">" . h($hst["name"])
     . drsm_tier_badge($hst["group"])
+    . drsm_status_badge($hst)
     . ($showsite ? "<span class=\"site-tag\">" . h(drsm_site_label($hst["site"])) . "</span>" : "") . "</span></a></th>";
 }
 
@@ -242,7 +244,8 @@ function drsm_heat_mosaic($groups)
   $n = drsm_meter_counts();
   foreach($groups as $g) {
     $total += count($g["cells"]);
-    foreach($g["cells"] as $c) $n[isset($n[$c["s"]]) ? $c["s"] : "UNKNOWN"]++;
+    // Cells of standby and decommissioned hosts (x) are in no counts
+    foreach($g["cells"] as $c) if(empty($c["x"])) $n[isset($n[$c["s"]]) ? $c["s"] : ($c["s"] == "OFFLINE" ? "ERROR" : "UNKNOWN")]++;
   }
   $cell = ($total > 900) ? 14 : (($total > 500) ? 18 : (($total > 250) ? 22 : 28));
   $i = 0; ?>
@@ -316,16 +319,19 @@ function drsm_heat_meter_groups($hosts, $groupreports, $sites, $groupby)
     }
     foreach($set[2] as $hst) {
       $hurl = drsm_host_url("readreport.php", $hst);
+      // Standby and decommissioned hosts show their colours, in no counts
+      $counted = (drsm_count_state($hst) != "");
+      $stx = drsm_status_text($hst);
       if(count($hst["plugins"]) == 0) {
-        drsm_meter_add($t, drsm_meter_item($hst["name"], $hst["state"], $hurl));
-        $t["cells"][] = array("t" => $hst["name"], "s" => $hst["state"], "h" => $hurl, "g" => "");
+        if($counted) drsm_meter_add($t, drsm_meter_item($hst["name"], drsm_count_state($hst), $hurl));
+        $t["cells"][] = array("t" => $hst["name"] . ($stx != "" ? ", " . $stx : ""), "s" => $hst["state"], "h" => $hurl, "g" => "", "x" => !$counted);
         continue;
       }
       foreach($hst["plugins"] as $pid => $p) {
         $st = ($hst["stale"] && $p["state"] == "OK") ? "STALE" : $p["state"];
-        drsm_meter_add($t, drsm_meter_item($pid, $st, $hurl));
+        if($counted) drsm_meter_add($t, drsm_meter_item($pid, $st, $hurl));
         $tip = count($p["msgs"]) ? " - " . implode(" | ", array_slice($p["msgs"], 0, 3)) : "";
-        $t["cells"][] = array("t" => ($groupby == "site" ? $hst["name"] . " " : "") . $pid . $tip, "s" => $st, "h" => $hurl . "#" . drsm_plugin_anchor($pid), "g" => "");
+        $t["cells"][] = array("t" => ($groupby == "site" ? $hst["name"] . " " : "") . $pid . ($stx != "" ? " (" . $stx . ")" : "") . $tip, "s" => $st, "h" => $hurl . "#" . drsm_plugin_anchor($pid), "g" => "", "x" => !$counted);
       }
     }
     $t["pct"] = ($t["units"] > 0) ? (int)floor(100 * $t["counts"]["OK"] / $t["units"]) : null;
@@ -342,7 +348,7 @@ function drsm_heat_meter_uses($hosts, $showsite)
   <div class="m-hosts">
 <?php foreach($hosts as $hst) { ?>
     <a class="m-host <?php echo h(drsm_state_class($hst["state"])); ?>" href="<?php echo h(drsm_host_url("readreport.php", $hst)); ?>">
-      <span class="m-host-name"><span class="dot-lg <?php echo h(drsm_state_class($hst["state"])); ?>" aria-hidden="true"></span><span class="truncate"><?php echo h($hst["name"]); ?></span><?php echo drsm_tier_badge($hst["group"]); ?></span>
+      <span class="m-host-name"><span class="dot-lg <?php echo h(drsm_state_class($hst["state"])); ?>" aria-hidden="true"></span><span class="truncate"><?php echo h($hst["name"]); ?></span><?php echo drsm_tier_badge($hst["group"]); ?><?php echo drsm_status_badge($hst); ?></span>
 <?php   if($showsite) { ?><span class="muted small"><?php echo h(drsm_site_label($hst["site"])); ?></span><?php } ?>
       <span class="m-uses">
 <?php   foreach($metriccols as $key => $col) {
@@ -365,6 +371,7 @@ drsm_page_start("Heat map", "heatmap", $overall);
   </div>
   <div class="head-actions">
     <?php echo drsm_layout_switch("heatmap.php", array("mode" => $mode, "sort" => $sortby)); ?>
+    <?php echo drsm_decom_toggle("heatmap.php", array("mode" => $mode, "sort" => $sortby)); ?>
     <?php echo drsm_tier_buttons($alltiers, $tier, function($t) use ($mode, $sortby, $byarg) { return drsm_heat_link($mode, $sortby, $byarg, $t); }); ?>
     <div class="seg" role="group" aria-label="Heat map type">
       <a href="<?php echo h(drsm_heat_link("status", $sortby, $byarg)); ?>"<?php if($mode == "status") echo ' class="active" aria-current="page"'; ?>>Check status</a>

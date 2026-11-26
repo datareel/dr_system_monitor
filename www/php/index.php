@@ -54,7 +54,8 @@ $groups = drsm_groups($hosts);
 $bysite = drsm_hosts_by_site($hosts, $sites);
 
 $overall = "OK";
-foreach($hosts as $hst) $overall = drsm_worst($overall, $hst["state"]);
+// Standby and decommissioned hosts do not set the page state
+foreach($hosts as $hst) { $cs = drsm_count_state($hst); if($cs != "") $overall = drsm_worst($overall, $cs); }
 foreach($groupreports as $gr) $overall = drsm_worst($overall, $gr["state"]);
 if(count($hosts) == 0) $overall = "UNKNOWN";
 
@@ -64,6 +65,7 @@ foreach($hosts as $hst) if($hst["time"] > $latest) $latest = $hst["time"];
 // Problems first, worst host first
 $problems = array();
 foreach($hosts as $hst) {
+  if(drsm_count_state($hst) == "") continue;
   $msgs = array();
   foreach($hst["report"]["messages"] as $msg) {
     if($msg["level"] == "ERROR" || $msg["level"] == "WARNING") $msgs[] = $msg;
@@ -84,6 +86,7 @@ if(count($hosts) == 0) {
 else if($overall == "OK") {
   $headline = "All systems operational";
   $subline = "{$counts["total"]} hosts and {$counts["checks"]} checks are reporting normally.";
+  if($counts["STANDBY"] + $counts["POWEREDOFF"] > 0) $subline .= " " . drsm_status_counts_text($counts);
 }
 else if($bad == 0) {
   $headline = "Group checks need attention";
@@ -95,7 +98,9 @@ else {
   if($counts["ERROR"] > 0) $parts[] = "{$counts["ERROR"]} in error";
   if($counts["WARNING"] > 0) $parts[] = "{$counts["WARNING"]} with warnings";
   if($counts["STALE"] > 0) $parts[] = "{$counts["STALE"]} not reporting";
+  if($counts["OFFLINE"] > 0) $parts[] = "{$counts["OFFLINE"]} offline";
   $subline = ucfirst(implode(", ", $parts)) . ", out of {$counts["total"]} hosts.";
+  if($counts["STANDBY"] + $counts["POWEREDOFF"] > 0) $subline .= " " . drsm_status_counts_text($counts);
 }
 
 // Host cards, worst first so problems are seen first
@@ -161,7 +166,7 @@ drsm_page_start("Overview", "overview", $overall);
             $shown = array_slice($pr["msgs"], 0, 4); ?>
     <li class="alert <?php echo h(drsm_state_class($hst["state"])); ?>">
       <a class="alert-host" href="<?php echo h(drsm_host_url("readreport.php", $hst)); ?>">
-        <?php echo drsm_badge($hst["state"]); ?>
+        <?php echo drsm_badge($hst["state"]); ?><?php echo drsm_status_badge($hst); ?>
         <strong><?php echo h($hst["name"]); ?></strong>
         <span class="muted truncate"><?php echo h(implode(" - ", array_filter(array($multi ? drsm_site_label($hst["site"]) : "", $hst["description"]), "strlen"))); ?></span>
       </a>
@@ -184,7 +189,13 @@ drsm_page_start("Overview", "overview", $overall);
   <a class="kpi" href="#hosts" data-set-filter="all"><span class="kpi-label">Hosts</span><span class="kpi-value"><?php echo (int)$counts["total"]; ?></span><span class="kpi-sub"><?php echo count($groups); ?> group<?php echo count($groups) == 1 ? "" : "s"; ?></span></a>
   <a class="kpi ok" href="#hosts" data-set-filter="OK"><span class="kpi-label">Healthy</span><span class="kpi-value"><?php echo (int)$counts["OK"]; ?></span><span class="kpi-sub"><?php echo $counts["total"] ? round($counts["OK"] / $counts["total"] * 100) : 0; ?>% of hosts</span></a>
   <a class="kpi warn" href="#hosts" data-set-filter="WARNING"><span class="kpi-label">Warning</span><span class="kpi-value"><?php echo (int)$counts["WARNING"]; ?></span><span class="kpi-sub">hosts</span></a>
-  <a class="kpi err" href="#hosts" data-set-filter="ERROR"><span class="kpi-label">Error</span><span class="kpi-value"><?php echo (int)$counts["ERROR"]; ?></span><span class="kpi-sub">hosts</span></a>
+  <a class="kpi err" href="#hosts" data-set-filter="ERROR"><span class="kpi-label">Error</span><span class="kpi-value"><?php echo (int)$counts["ERROR"]; ?></span><span class="kpi-sub"><?php echo $counts["OFFLINE"] > 0 ? (int)$counts["OFFLINE"] . " offline" : "hosts"; ?></span></a>
+<?php if($counts["STANDBY"] > 0) { ?>
+  <a class="kpi standby" href="#hosts" data-set-filter="all"><span class="kpi-label">Standby</span><span class="kpi-value"><?php echo (int)$counts["STANDBY"]; ?></span><span class="kpi-sub">no alerts</span></a>
+<?php } ?>
+<?php if($counts["POWEREDOFF"] > 0) { ?>
+  <a class="kpi poweredoff" href="#hosts" data-set-filter="all"><span class="kpi-label">Powered off</span><span class="kpi-value"><?php echo (int)$counts["POWEREDOFF"]; ?></span><span class="kpi-sub">no alerts</span></a>
+<?php } ?>
   <a class="kpi stale" href="#hosts" data-set-filter="STALE"><span class="kpi-label">Not reporting</span><span class="kpi-value"><?php echo (int)$counts["STALE"]; ?></span><span class="kpi-sub"><?php echo $STALEminutes > 0 ? "over " . h(drsm_age_text($STALEminutes * 60)) : "check off"; ?></span></a>
   <a class="kpi" href="<?php echo h(drsm_url("heatmap.php")); ?>"><span class="kpi-label">Checks failing</span><span class="kpi-value"><?php echo (int)$counts["checks_bad"]; ?></span><span class="kpi-sub">of <?php echo (int)$counts["checks"]; ?> plugin checks</span></a>
 </section>
@@ -239,7 +250,7 @@ drsm_page_start("Overview", "overview", $overall);
           $shown = array_slice($pr["msgs"], 0, 4); ?>
       <li class="alert <?php echo h(drsm_state_class($hst["state"])); ?>">
         <a class="alert-host" href="<?php echo h(drsm_host_url("readreport.php", $hst)); ?>">
-          <?php echo drsm_badge($hst["state"]); ?>
+          <?php echo drsm_badge($hst["state"]); ?><?php echo drsm_status_badge($hst); ?>
           <strong><?php echo h($hst["name"]); ?></strong>
           <span class="muted truncate"><?php echo h(implode(" - ", array_filter(array($multi ? drsm_site_label($hst["site"]) : "", $hst["description"]), "strlen"))); ?></span>
         </a>
@@ -333,6 +344,7 @@ drsm_page_start("Overview", "overview", $overall);
 <section class="panel" id="hosts">
   <div class="panel-head wrap">
     <h2><?php echo drsm_icon("grid"); ?>Hosts</h2>
+<?php echo drsm_decom_toggle("index.php", drsm_multi_site() && $scope != "" ? array("site" => $scope) : array()); ?>
     <div class="filters" data-filter-scope="host-cards">
       <label class="search"><?php echo drsm_icon("search"); ?><span class="sr">Search hosts</span><input type="search" placeholder="Search hosts" data-filter-text autocomplete="off"></label>
       <div class="seg" role="group" aria-label="Filter by state">
@@ -363,7 +375,7 @@ drsm_page_start("Overview", "overview", $overall);
       <a class="card-link" href="<?php echo h(drsm_host_url("readreport.php", $hst)); ?>">
         <header>
           <h3><?php echo h($hst["name"]); ?><?php if($multi) { ?><span class="site-tag"><?php echo h(drsm_site_label($hst["site"])); ?></span><?php } ?></h3>
-          <?php echo drsm_badge($hst["state"]); ?>
+          <?php echo drsm_badge($hst["state"]); ?><?php echo drsm_status_badge($hst); ?>
         </header>
         <p class="desc"><?php echo $hst["description"] != "" ? h($hst["description"]) : "<span class=\"muted\">No description</span>"; ?></p>
 <?php   if($layout == "meters" && isset($hst["metrics"]) && count($hst["metrics"]) > 0) { ?>

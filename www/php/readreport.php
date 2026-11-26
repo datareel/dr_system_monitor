@@ -113,6 +113,7 @@ $meta = array(
   "Description" => $hst["description"],
   "Impact" => $hst["impact"],
   "Group" => $hst["group"],
+  "Status" => ($hst["status"] != "active") ? drsm_status_text($hst) . ($hst["status_note"] != "" ? ": " . $hst["status_note"] : "") : "",
   "Platform" => $hst["platform"],
   "Collector" => $hst["collector"]
 );
@@ -130,15 +131,16 @@ drsm_page_start($hst["name"], "hosts", $hst["state"]);
     </div>
   </div>
   <div class="hero-meta">
-    <?php echo drsm_badge($hst["state"]); ?>
+    <?php echo drsm_badge($hst["state"]); ?><?php echo drsm_status_badge($hst); ?>
     <span class="muted">Reported <?php echo drsm_time_html($hst["time"]); ?></span>
     <a class="button ghost" href="<?php echo h(drsm_host_url("trends.php", $hst)); ?>"><?php echo drsm_icon("trend"); ?>Trends</a>
     <a class="button ghost" href="<?php echo h(drsm_archive_url($hst["name"], "", $site)); ?>"><?php echo drsm_icon("archive"); ?>Archived reports</a>
   </div>
 </section>
 
-<?php if($hst["note"] != "") { ?>
-<div class="callout <?php echo h(drsm_state_class($hst["stale"] ? "STALE" : "ERROR")); ?>"><?php echo drsm_icon("alert"); ?><span><?php echo h($hst["note"]); ?></span></div>
+<?php echo drsm_status_banner($hst); ?>
+<?php if($hst["note"] != "" && $hst["status"] != "decommissioned") { ?>
+<div class="callout <?php echo h(drsm_state_class(($hst["stale"] && !$hst["offline"]) ? "STALE" : "ERROR")); ?>"><?php echo drsm_icon("alert"); ?><span><?php echo h($hst["note"]); ?></span></div>
 <?php } ?>
 
 <div class="detail-grid">

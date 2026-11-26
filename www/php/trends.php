@@ -299,6 +299,10 @@ $recent = 0;
 foreach($anoms as $a) if($a["t"] >= $now - 86400) $recent++;
 $aws = drsm_section_facts($hst["report"], "cloud/aws");
 $cloud = count($aws) > 0;
+// A host that is not active says so, and its charts mark the times it
+// was decommissioned and reused
+echo drsm_status_banner($hst);
+$marks = drsm_trend_marks($hst);
 
 if(!$d["exists"] || $d["count"] == 0) {
 ?>
@@ -463,7 +467,7 @@ foreach($d["series"] as $key => $ser) if(strpos($key, "iops:") === 0) $charts[] 
       <h2><?php echo h($info["label"]); ?></h2>
       <span class="trend-now"><?php echo h(drsm_fmt_value($last, $info["unit"])); ?></span>
     </div>
-    <?php echo drsm_trend_chart($ser, $bl, $mine, $info, $from, $to); ?>
+    <?php echo drsm_trend_chart($ser, $bl, $mine, $info, $from, $to, $marks); ?>
     <div class="trend-foot">
       <span>avg <strong><?php echo h(drsm_fmt_value($st["avg"], $info["unit"])); ?></strong></span>
       <span>p95 <strong><?php echo h(drsm_fmt_value($st["p95"], $info["unit"])); ?></strong></span>

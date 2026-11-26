@@ -556,7 +556,22 @@ Line chart as inline SVG: the average of each time bucket, the normal
 range as a band, and values outside it as markers. The buckets also go
 in data-points for the hover read out in drsm.js.
 */
-function drsm_trend_chart($ser, $bl, $anoms, $info, $from, $to)
+// Host status changes to mark on the charts: decommissioned and reused,
+// from the host's status.log (see drsm_status_events())
+function drsm_trend_marks($hst)
+{
+  $out = array();
+  if(!isset($hst["status_events"])) return $out;
+  $labels = array("decommissioned" => "Decommissioned", "reused" => "Reused");
+  foreach($hst["status_events"] as $e) {
+    if(isset($labels[$e["kind"]])) $out[] = array("t" => $e["time"], "kind" => $e["kind"], "label" => $labels[$e["kind"]], "note" => $e["note"]);
+  }
+  return $out;
+}
+
+// $marks: drsm_trend_marks(), dashed labelled lines; the line is not
+// joined across them
+function drsm_trend_chart($ser, $bl, $anoms, $info, $from, $to, $marks = array())
 {
   $W = 720; $H = 220;
   $L = 56; $R = 12; $T = 12; $B = 28;
@@ -626,9 +641,13 @@ function drsm_trend_chart($ser, $bl, $anoms, $info, $from, $to)
   // Average line, broken where there is no data
   $path = "";
   $pen = false;
+  $prev = null;
   for($b = 0; $b < $nb; $b++) {
     if($cnt[$b] == 0) { $pen = false; continue; }
     $tc = $from + ($b + 0.5) * $bw;
+    // and across a decommission or reuse
+    foreach($marks as $mk) if($prev !== null && $mk["t"] > $prev && $mk["t"] <= $tc) $pen = false;
+    $prev = $tc;
     $v = $sum[$b] / $cnt[$b];
     $path .= ($pen ? "L" : "M") . round($x($tc), 1) . " " . round($y($v), 1);
     $pen = true;
@@ -636,6 +655,17 @@ function drsm_trend_chart($ser, $bl, $anoms, $info, $from, $to)
     $pts[] = array((int)$tc, round($v, 3), $r ? round($r["lo"], 3) : null, $r ? round($r["hi"], 3) : null);
   }
   $svg .= "<path class=\"line\" d=\"{$path}\"/>";
+
+  // Status changes
+  foreach($marks as $mk) {
+    if($mk["t"] < $from || $mk["t"] > $to) continue;
+    $mx = round($x($mk["t"]), 1);
+    $tip = $mk["label"] . " " . date("M j, Y g:i A", (int)$mk["t"]) . ($mk["note"] != "" ? ": " . $mk["note"] : "");
+    $anchor = ($mx > $L + $pw / 2) ? "end" : "start";
+    $tx = ($anchor == "end") ? $mx - 4 : $mx + 4;
+    $svg .= "<g class=\"mark " . h($mk["kind"]) . "\"><title>" . h($tip) . "</title><line x1=\"{$mx}\" x2=\"{$mx}\" y1=\"{$T}\" y2=\"" . ($T + $ph) . "\"/>"
+      . "<text x=\"{$tx}\" y=\"" . ($T + 11) . "\" text-anchor=\"{$anchor}\">" . h($mk["label"]) . "</text></g>";
+  }
 
   // Values outside the normal range
   $shown = 0;

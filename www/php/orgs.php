@@ -79,12 +79,12 @@ $orgs = drsm_orgs($sites);
 
 // Site summaries, and totals for the bar at the top
 $sum = array();
-$tot = array("orgs" => count($orgs), "sites" => count($sites), "hosts" => count($hosts),
-             "OK" => 0, "WARNING" => 0, "ERROR" => 0, "STALE" => 0, "down" => 0);
+$tot = array("orgs" => count($orgs), "sites" => count($sites), "hosts" => drsm_host_counts($hosts)["total"],
+             "OK" => 0, "WARNING" => 0, "ERROR" => 0, "STALE" => 0, "OFFLINE" => 0, "STANDBY" => 0, "POWEREDOFF" => 0, "down" => 0);
 $overall = "OK";
 foreach($sites as $id => $s) {
   $sum[$id] = drsm_site_summary($s, $bysite[$id]);
-  foreach(array("OK", "WARNING", "ERROR", "STALE") as $k) $tot[$k] += $sum[$id]["counts"][$k];
+  foreach(array("OK", "WARNING", "ERROR", "STALE", "OFFLINE", "STANDBY", "POWEREDOFF") as $k) $tot[$k] += $sum[$id]["counts"][$k];
   if($sum[$id]["down"]) $tot["down"]++;
   $overall = drsm_worst($overall, $sum[$id]["state"]);
 }
@@ -160,6 +160,7 @@ drsm_page_start("Organizations", "orgs", $overall);
       <a href="<?php echo h(drsm_orgs_link("metrics", $scope)); ?>"<?php if($mode == "metrics") echo ' class="active" aria-current="page"'; ?>>Resource use</a>
     </div>
     <?php echo drsm_layout_switch("orgs.php", ($mode != "status" ? array("mode" => $mode) : array()) + array("site" => $scope)); ?>
+    <?php echo drsm_decom_toggle("orgs.php", ($mode != "status" ? array("mode" => $mode) : array()) + array("site" => $scope)); ?>
   </div>
 </section>
 
@@ -168,8 +169,14 @@ drsm_page_start("Organizations", "orgs", $overall);
   <div class="kpi"><span class="kpi-label">Hosts</span><span class="kpi-value"><?php echo (int)$tot["hosts"]; ?></span><span class="kpi-sub">reporting to <?php echo (int)$tot["sites"]; ?> site<?php echo $tot["sites"] == 1 ? "" : "s"; ?></span></div>
   <div class="kpi ok"><span class="kpi-label">Healthy</span><span class="kpi-value"><?php echo (int)$tot["OK"]; ?></span><span class="kpi-sub"><?php echo $tot["hosts"] ? round($tot["OK"] / $tot["hosts"] * 100) : 0; ?>% of hosts</span></div>
   <div class="kpi warn"><span class="kpi-label">Warning</span><span class="kpi-value"><?php echo (int)$tot["WARNING"]; ?></span><span class="kpi-sub">hosts</span></div>
-  <div class="kpi err"><span class="kpi-label">Error</span><span class="kpi-value"><?php echo (int)$tot["ERROR"]; ?></span><span class="kpi-sub">hosts</span></div>
+  <div class="kpi err"><span class="kpi-label">Error</span><span class="kpi-value"><?php echo (int)$tot["ERROR"]; ?></span><span class="kpi-sub"><?php echo $tot["OFFLINE"] > 0 ? (int)$tot["OFFLINE"] . " offline" : "hosts"; ?></span></div>
   <div class="kpi stale"><span class="kpi-label">Not reporting</span><span class="kpi-value"><?php echo (int)$tot["STALE"]; ?></span><span class="kpi-sub"><?php echo (int)$tot["down"]; ?> collector<?php echo $tot["down"] == 1 ? "" : "s"; ?> down</span></div>
+<?php if($tot["STANDBY"] > 0) { ?>
+  <div class="kpi standby"><span class="kpi-label">Standby</span><span class="kpi-value"><?php echo (int)$tot["STANDBY"]; ?></span><span class="kpi-sub">no alerts</span></div>
+<?php } ?>
+<?php if($tot["POWEREDOFF"] > 0) { ?>
+  <div class="kpi poweredoff"><span class="kpi-label">Powered off</span><span class="kpi-value"><?php echo (int)$tot["POWEREDOFF"]; ?></span><span class="kpi-sub">no alerts</span></div>
+<?php } ?>
 </section>
 
 <?php if(count($sites) == 0) { ?>
@@ -212,7 +219,7 @@ drsm_page_start("Organizations", "orgs", $overall);
 <?php     } ?>
       <ul class="site-counts" aria-label="Hosts by state">
         <li><strong><?php echo (int)$sm["total"]; ?></strong> host<?php echo $sm["total"] == 1 ? "" : "s"; ?></li>
-<?php     foreach(array("ERROR", "WARNING", "STALE", "OK") as $k) {
+<?php     foreach(array("ERROR", "WARNING", "STALE", "OK", "STANDBY", "POWEREDOFF") as $k) {
             if($sm["counts"][$k] == 0) continue; ?>
         <li class="<?php echo h(drsm_state_class($k)); ?>"><span class="dot"></span><?php echo (int)$sm["counts"][$k]; ?> <?php echo h(strtolower(drsm_state_label($k))); ?></li>
 <?php     } ?>
@@ -240,7 +247,7 @@ drsm_page_start("Organizations", "orgs", $overall);
               }
               else {
                 $cls = drsm_state_class($hst["state"]);
-                $tip = $hst["name"] . " (" . drsm_tier_label(drsm_tier_id($hst["group"])) . ") - " . drsm_state_label($hst["state"]) . ($hst["description"] != "" ? " - " . $hst["description"] : "");
+                $tip = $hst["name"] . " (" . drsm_tier_label(drsm_tier_id($hst["group"])) . ") - " . drsm_state_label($hst["state"]) . (drsm_status_text($hst) != "" ? ", " . drsm_status_text($hst) : "") . ($hst["description"] != "" ? " - " . $hst["description"] : "");
                 foreach(array_slice($hst["report"]["messages"], 0, 3) as $msg) $tip .= "\n" . $msg["text"];
               } ?>
         <a role="listitem" class="cell <?php echo h($cls); ?>" href="<?php echo h($url); ?>" title="<?php echo h($tip); ?>"><span class="sr"><?php echo h($tip); ?></span></a>

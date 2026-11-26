@@ -6,7 +6,7 @@
 # Shell: BASH shell
 # Original Author(s): DataReel Software Development
 # File Creation Date: 10/23/2026
-# Date Last Modified: 10/23/2026
+# Date Last Modified: 11/26/2026
 #
 # Version control: 1.00
 #
@@ -210,6 +210,28 @@ else fail "agent host: agent_age_secs not ~1560: $(cat "${T}/page.html")"; fi
 render host_status.php "n=db1"
 if grep -q '"agent_age_secs"' "${T}/page.html"; then fail "host without an agent has agent_age_secs"; else pass "host without an agent: no agent_age_secs"; fi
 rm -rf "${W}/reports/systems/agent1"
+
+# Host status: offline after OFFLINE_HOURS, standby badge, not counted
+now=$(date +%s)
+mkdir -p "${W}/reports/systems/gone1" "${W}/reports/systems/spare1"
+printf 'ETIME:%s\nHOSTNAME:gone1\nGROUP:production\nOFFLINE_HOURS:4\n=== core/load [OK] 0s ===\nINFO - fine\n' "$((now - 5 * 3600))" > "${W}/reports/systems/gone1/gone1_report.txt"
+printf 'ETIME:%s\nHOSTNAME:spare1\nGROUP:production\nSTATUS:standby\n=== core/load [ERROR] 0s ===\nERROR - spare1 load is high\n' "${now}" > "${W}/reports/systems/spare1/spare1_report.txt"
+printf '%s\tstandby\tspare\n' "$((now - 3 * 86400 - 4 * 3600 - 60))" > "${W}/reports/systems/spare1/status.log"
+render index.php ""
+expect "host offline after OFFLINE_HOURS" 'data-state="OFFLINE"'
+expect "standby badge with its time" '<span class="hstatus standby" title="spare">Standby 3d 4h</span>'
+expect "standby count" '<span class="kpi-label">Standby</span>'
+reject "standby host not in Needs attention" '<strong>spare1</strong>'
+render readreport.php "n=gone1"
+expect "offline note" "Offline, no report for 5h"
+render readreport.php "n=spare1"
+expect "standby banner" "In standby for 3d 4h: spare"
+render host_status.php "n=gone1"
+expect "host_status.php state OFFLINE" '"state":"OFFLINE"'
+expect "host_status.php status" '"status":"active"'
+render heatmap.php ""
+render orgs.php ""
+rm -rf "${W}/reports/systems/gone1" "${W}/reports/systems/spare1"
 
 render checks.php ""
 expect "connectivity report" "Connectivity tests"

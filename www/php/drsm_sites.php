@@ -122,6 +122,7 @@ function drsm_site_record($id, $js, $org)
     "time" => (is_array($js) && isset($js["time"])) ? drsm_demo_time((int)$js["time"]) : 0,
     "posted" => is_array($js),
     "stale_minutes" => $stale,
+    "offline_hours" => (is_array($js) && isset($js["offline_hours"]) && is_numeric($js["offline_hours"])) ? (int)$js["offline_hours"] : null,
     "orgname" => (is_array($org) && isset($org["name"]) && $org["name"] != "") ? (string)$org["name"]
                  : ((is_array($js) && isset($js["org_name"]) && $js["org_name"] != "") ? (string)$js["org_name"] : ($legacy ? "Default" : $o)),
     "contact" => (is_array($org) && isset($org["contact"])) ? (string)$org["contact"]
@@ -439,19 +440,23 @@ the collector is down even when nothing else is known.
 */
 function drsm_site_summary($site, $hosts)
 {
-  $c = array("OK" => 0, "WARNING" => 0, "ERROR" => 0, "STALE" => 0, "UNKNOWN" => 0);
+  $c = array("OK" => 0, "WARNING" => 0, "ERROR" => 0, "STALE" => 0, "UNKNOWN" => 0, "OFFLINE" => 0, "STANDBY" => 0, "POWEREDOFF" => 0);
   $state = "OK";
   $latest = 0;
   foreach($hosts as $hst) {
-    $c[$hst["state"]] = isset($c[$hst["state"]]) ? $c[$hst["state"]] + 1 : 1;
-    $state = drsm_worst($state, $hst["state"]);
+    // Standby and decommissioned hosts are in no totals
+    drsm_count_host($c, $hst);
+    $cs = drsm_count_state($hst);
+    if($cs != "") $state = drsm_worst($state, $cs);
     if($hst["time"] > $latest) $latest = $hst["time"];
   }
   $seen = $site["posted"] ? $site["time"] : $latest;
   $down = ($site["stale_minutes"] > 0 && $seen > 0 && time() - $seen > $site["stale_minutes"] * 60);
   if($down) $state = drsm_worst($state, "STALE");
   if(count($hosts) == 0) $state = $down ? "STALE" : "UNKNOWN";
-  return array("state" => $state, "counts" => $c, "total" => count($hosts), "latest" => $latest,
+  $total = 0;
+  foreach($hosts as $hst) if($hst["state"] != "DECOMMISSIONED") $total++;
+  return array("state" => $state, "counts" => $c, "total" => $total, "latest" => $latest,
                "seen" => $seen, "down" => $down);
 }
 

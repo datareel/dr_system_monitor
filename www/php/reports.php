@@ -52,7 +52,8 @@ $alltiers = drsm_tiers($hosts);
 $tier = drsm_tier_from_request();
 $hosts = drsm_tier_filter($hosts, $tier);
 $overall = "OK";
-foreach($hosts as $hst) $overall = drsm_worst($overall, $hst["state"]);
+// Standby and decommissioned hosts do not set the page state
+foreach($hosts as $hst) { $cs = drsm_count_state($hst); if($cs != "") $overall = drsm_worst($overall, $cs); }
 
 drsm_page_start("Hosts", "hosts", $overall);
 ?>
@@ -62,6 +63,7 @@ drsm_page_start("Hosts", "hosts", $overall);
     <p class="muted"><?php echo count($hosts); ?> host<?php echo count($hosts) == 1 ? "" : "s"; ?><?php if(drsm_multi_site()) echo " in " . h(drsm_scope_label($scope)); ?>. Select a column to sort, select a host for its full report.</p>
   </div>
   <div class="head-actions filters" data-filter-scope="host-table">
+    <?php echo drsm_decom_toggle("reports.php"); ?>
     <label class="search"><?php echo drsm_icon("search"); ?><span class="sr">Search hosts</span><input type="search" placeholder="Search hosts" data-filter-text autocomplete="off"></label>
     <?php echo drsm_tier_buttons($alltiers, $tier, function($t) { return drsm_url("reports.php", array("tier" => $t)); }); ?>
   </div>
@@ -100,7 +102,7 @@ drsm_page_start("Hosts", "hosts", $overall);
           } ?>
         <tr class="row-<?php echo h(drsm_state_class($hst["state"])); ?>" data-state="<?php echo h($hst["state"]); ?>" data-group="<?php echo h($hst["group"]); ?>" data-text="<?php echo h(strtolower($hst["name"] . " " . $hst["description"] . " " . $hst["group"] . ($multi ? " " . $hst["site"] . " " . drsm_site_label($hst["site"]) : ""))); ?>">
           <td data-v="<?php echo h($hst["name"]); ?>"><a class="strong" href="<?php echo h(drsm_host_url("readreport.php", $hst)); ?>"><?php echo h($hst["name"]); ?></a><span class="show-md-inline"><?php echo drsm_tier_badge($hst["group"]); ?></span><div class="show-sm muted small"><?php echo h(implode(" - ", array_filter(array($multi ? drsm_site_label($hst["site"]) : "", $hst["description"]), "strlen"))); ?></div></td>
-          <td data-v="<?php echo drsm_state_rank($hst["state"]); ?>"><?php echo drsm_badge($hst["state"]); ?></td>
+          <td data-v="<?php echo drsm_state_rank($hst["state"]); ?>"><?php echo drsm_badge($hst["state"]); ?><?php echo drsm_status_badge($hst); ?></td>
 <?php     if($multi) {
             $st = drsm_all_sites();
             $st = isset($st[$hst["site"]]) ? $st[$hst["site"]] : array("orgname" => "", "name" => $hst["site"]); ?>

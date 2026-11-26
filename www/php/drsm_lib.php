@@ -7,7 +7,7 @@
 // PHP Version: 7.2 or higher, tested with PHP 8
 // Original Author(s): DataReel Software Development
 // File Creation Date: 10/23/2026
-// Date Last Modified: 10/24/2026
+// Date Last Modified: 11/26/2026
 //
 // Version control: 1.00
 //
@@ -45,6 +45,8 @@ Optional settings, set them in config/drsm.php:
 $SITEtitle      = 'DR System Monitor';  // Name in the page header
 $REFRESHseconds = 60;   // Page auto refresh, 0 turns it off
 $STALEminutes   = 60;   // Host report age that counts as stale, 0 off
+$OFFLINEhours   = 4;    // Host report age that counts as offline, 0 off;
+                        // a site file or host file OFFLINE_HOURS wins
 $DEMObuilt      = 0;    // Sample data build time, set by
                         // utils/make_web_demo.sh so report times
                         // stay recent on a live demo
@@ -99,6 +101,7 @@ default, see drsm_auth.php for the $AUTH settings.
 if(!isset($SITEtitle) || $SITEtitle == "") $SITEtitle = "DR System Monitor";
 if(!isset($REFRESHseconds)) $REFRESHseconds = 60;
 if(!isset($STALEminutes)) $STALEminutes = 60;
+if(!isset($OFFLINEhours)) $OFFLINEhours = 4;
 if(!isset($DEMObuilt)) $DEMObuilt = 0;
 if(!isset($REPORTvpath)) $REPORTvpath = "{$WWWvpath}/reports";
 if(!isset($REPORTarchivevpath)) $REPORTarchivevpath = "{$REPORTvpath}/archive";
@@ -148,10 +151,11 @@ function drsm_archive_url($host = "", $prefix = "", $site = DRSM_LEGACY_SITE)
   return "{$REPORTarchivevpath}/";
 }
 
-// Severity order used to pick the worst state
+// Severity order used to pick the worst state. OFFLINE ranks with ERROR,
+// DECOMMISSIONED below everything
 function drsm_state_rank($state)
 {
-  $ranks = array("OK" => 0, "UNKNOWN" => 1, "WARNING" => 2, "STALE" => 3, "ERROR" => 4);
+  $ranks = array("DECOMMISSIONED" => -1, "OK" => 0, "UNKNOWN" => 1, "WARNING" => 2, "STALE" => 3, "ERROR" => 4, "OFFLINE" => 4);
   return isset($ranks[$state]) ? $ranks[$state] : 1;
 }
 
@@ -162,13 +166,16 @@ function drsm_worst($a, $b)
 
 function drsm_state_class($state)
 {
-  $classes = array("OK" => "ok", "WARNING" => "warn", "ERROR" => "err", "UNKNOWN" => "unk", "STALE" => "stale");
+  $classes = array("OK" => "ok", "WARNING" => "warn", "ERROR" => "err", "UNKNOWN" => "unk", "STALE" => "stale",
+                   "OFFLINE" => "err", "DECOMMISSIONED" => "decom", "STANDBY" => "standby", "POWEREDOFF" => "poweredoff");
   return isset($classes[$state]) ? $classes[$state] : "unk";
 }
 
 function drsm_state_label($state)
 {
-  $labels = array("OK" => "OK", "WARNING" => "Warning", "ERROR" => "Error", "UNKNOWN" => "Unknown", "STALE" => "Stale");
+  $labels = array("OK" => "OK", "WARNING" => "Warning", "ERROR" => "Error", "UNKNOWN" => "Unknown", "STALE" => "Stale",
+                  "OFFLINE" => "Offline", "DECOMMISSIONED" => "Decommissioned", "STANDBY" => "Standby",
+                  "POWEREDOFF" => "Powered off");
   return isset($labels[$state]) ? $labels[$state] : $state;
 }
 
@@ -363,12 +370,17 @@ drsm_run.sh wrote one, otherwise from the report text.
 */
 function drsm_load_host($hostdir, $site = DRSM_LEGACY_SITE)
 {
-  global $STALEminutes;
+  global $STALEminutes, $OFFLINEhours;
   $dir = drsm_site_dir($site) . "/systems/{$hostdir}";
   $rep = drsm_parse_report("{$dir}/{$hostdir}_report.txt");
   $f = $rep["fields"];
   $sites = drsm_all_sites();
   $stale = isset($sites[$site]) ? $sites[$site]["stale_minutes"] : $STALEminutes;
+  // Offline hours: the host's own (drsm_run.sh writes OFFLINE_HOURS:
+  // from the host file, site file or ~/.drsm.sh), else the site's, else
+  // $OFFLINEhours
+  $offh = isset($sites[$site]["offline_hours"]) && $sites[$site]["offline_hours"] !== null ? $sites[$site]["offline_hours"] : (int)$OFFLINEhours;
+  if(isset($f["OFFLINE_HOURS"]) && ctype_digit($f["OFFLINE_HOURS"])) $offh = (int)$f["OFFLINE_HOURS"];
   $host = array(
     "name" => $hostdir,
     "site" => $site,
@@ -383,8 +395,47 @@ function drsm_load_host($hostdir, $site = DRSM_LEGACY_SITE)
     "report" => $rep,
     "state" => $rep["state"],
     "stale" => false,
-    "note" => ""
+    "offline" => false,
+    "offline_hours" => $offh,
+    "note" => "",
+    "status" => "active",
+    "status_since" => 0,
+    "status_note" => "",
+    "status_events" => array(),
+    "power" => "",
+    "reported_again" => 0
   );
+
+  // Host status: status.log, else the report's STATUS: header
+  $json = @file_get_contents("{$dir}/status.json");
+  $status = ($json !== false) ? json_decode($json, true) : null;
+  if(!is_array($status)) $status = array();
+  $host["status_events"] = drsm_status_events($dir);
+  $cur = drsm_status_current($host["status_events"]);
+  if($cur !== null) {
+    $host["status"] = $cur["status"];
+    $host["status_since"] = $cur["time"];
+    $host["status_note"] = $cur["note"];
+  }
+  else if(isset($f["STATUS"]) && in_array($f["STATUS"], drsm_statuses())) {
+    $host["status"] = $f["STATUS"];
+    $host["status_since"] = (isset($f["STATUS_SINCE"]) && ctype_digit($f["STATUS_SINCE"])) ? drsm_demo_time((int)$f["STATUS_SINCE"]) : 0;
+  }
+  if($host["status"] == "poweredoff" && isset($status["power"])) $host["power"] = (string)$status["power"];
+
+  if($host["status"] == "decommissioned") {
+    // Kept for its history, never stale or offline, in no counts
+    $host["state"] = "DECOMMISSIONED";
+    foreach($rep["sections"] as $s) $host["plugins"][$s["id"]] = array("state" => $s["state"], "secs" => $s["secs"], "msgs" => array());
+    $host["note"] = "Decommissioned" . ($host["status_since"] ? " on " . date("M j, Y", $host["status_since"]) : "") . ($host["status_note"] != "" ? ": " . $host["status_note"] : "");
+    $again = @file_get_contents("{$dir}/agent_after_decommission");
+    if($again !== false && ctype_digit(trim($again)) && (int)trim($again) > $host["status_since"]) {
+      $host["reported_again"] = drsm_demo_time((int)trim($again));
+    }
+    $host["metrics"] = array();
+    $host["nometrics"] = true;
+    return $host;
+  }
 
   if(!$rep["exists"]) {
     // A new host before its first run, or a report folder left behind
@@ -396,9 +447,7 @@ function drsm_load_host($hostdir, $site = DRSM_LEGACY_SITE)
   $secs = array();
   foreach($rep["sections"] as $s) $secs[$s["id"]] = $s;
 
-  $json = @file_get_contents("{$dir}/status.json");
-  $status = ($json !== false) ? json_decode($json, true) : null;
-  if(is_array($status) && isset($status["plugins"]) && is_array($status["plugins"])) {
+  if(isset($status["plugins"]) && is_array($status["plugins"])) {
     foreach($status["plugins"] as $p) {
       if(!isset($p["id"]) || !isset($p["state"])) continue;
       $host["plugins"][$p["id"]] = array("state" => (string)$p["state"], "secs" => isset($p["secs"]) ? (int)$p["secs"] : 0);
@@ -423,8 +472,10 @@ function drsm_load_host($hostdir, $site = DRSM_LEGACY_SITE)
   // Agent hosts (wra and lra collectors): drsm_run.sh writes a new
   // report every run from the agent's last report, so the host is only
   // as current as that agent report. Its age is the windows/checkin or
-  // linux/checkin metric; a host whose agent stopped reporting (powered
-  // off, offline, agent stopped) is not reporting.
+  // linux/checkin metric (drsm_run.sh writes it too when it skips the
+  // plugins), else the agent time in status.json; a host whose agent
+  // stopped reporting (powered off, offline, agent stopped) is not
+  // reporting.
   foreach(array("wra_report_age_seconds", "lra_report_age_seconds") as $mn) {
     $lab = "";
     $age = drsm_metric_max($rep["metrics"], $mn, $lab);
@@ -433,7 +484,33 @@ function drsm_load_host($hostdir, $site = DRSM_LEGACY_SITE)
       break;
     }
   }
-  if($stale > 0 && isset($host["agent_time"]) && (time() - $host["agent_time"]) > ($stale * 60)) {
+  if(!isset($host["agent_time"]) && isset($status["agent_time"]) && (int)$status["agent_time"] > 0) {
+    $host["agent_time"] = drsm_demo_time((int)$status["agent_time"]);
+  }
+  $agent = isset($host["agent_time"]);
+  $seen = $agent ? $host["agent_time"] : $host["time"];
+  $why = isset($status["offline"]) ? (string)$status["offline"] : "";
+  if($host["status"] == "poweredoff" && $host["power"] == "off") {
+    // Off: a short report every run, only stale when the runs stop
+    $agent = false;
+    $seen = $host["time"];
+    $why = "";
+  }
+  $whys = array("ping" => "did not answer ping", "connect" => "the collector cannot connect", "agent" => "agent report missing");
+  if($why != "" && isset($whys[$why])) {
+    // The last run found it offline
+    $host["offline"] = true;
+    $host["note"] = "Offline, " . $whys[$why] . (($agent && $seen > 0) ? " for " . drsm_span_text(time() - $seen) : "");
+  }
+  else if($offh > 0 && $seen > 0 && (time() - $seen) > ($offh * 3600)) {
+    $host["offline"] = true;
+    $host["note"] = "Offline, " . ($agent ? "no agent report" : "no report") . " for " . drsm_span_text(time() - $seen);
+  }
+  if($host["offline"]) {
+    $host["stale"] = true;
+    $host["state"] = "OFFLINE";
+  }
+  else if($stale > 0 && $agent && (time() - $host["agent_time"]) > ($stale * 60)) {
     $host["stale"] = true;
     $host["state"] = drsm_worst($host["state"], "STALE");
     $host["note"] = "No agent report for over " . drsm_age_text($stale * 60) . ", last one " . drsm_age_text(time() - $host["agent_time"]) . " ago";
@@ -447,6 +524,149 @@ function drsm_load_host($hostdir, $site = DRSM_LEGACY_SITE)
   $host["nometrics"] = drsm_metrics_skipped($host);
   if($host["nometrics"]) $host["metrics"] = array();
   return $host;
+}
+
+/*
+Host status, see lib/drsm_status.sh: active, standby, poweredoff or
+decommissioned, from systems/<host>/status.log lines
+"<epoch>\t<status|on|off|reused>\t<note>".
+*/
+function drsm_statuses()
+{
+  return array("active", "standby", "poweredoff", "decommissioned");
+}
+
+// The lines of a host folder's status.log, oldest first: time, kind, note
+function drsm_status_events($dir)
+{
+  $out = array();
+  $lines = drsm_read_lines("{$dir}/status.log");
+  if($lines === false) return $out;
+  $kinds = array_merge(drsm_statuses(), array("on", "off", "reused"));
+  foreach($lines as $line) {
+    $p = explode("\t", $line, 3);
+    if(count($p) < 2 || !ctype_digit($p[0]) || !in_array($p[1], $kinds)) continue;
+    $out[] = array("time" => drsm_demo_time((int)$p[0]), "kind" => $p[1], "note" => isset($p[2]) ? trim($p[2]) : "");
+  }
+  return $out;
+}
+
+// The last status of status.log events, reused is active; null for none
+function drsm_status_current($events)
+{
+  $cur = null;
+  foreach($events as $e) {
+    if($e["kind"] == "on" || $e["kind"] == "off") continue;
+    $cur = array("status" => ($e["kind"] == "reused") ? "active" : $e["kind"], "time" => $e["time"], "note" => $e["note"]);
+  }
+  return $cur;
+}
+
+// Seconds as "3d 4h", "4h 10m" or "10m", as lib/drsm_status.sh
+function drsm_span_text($secs)
+{
+  $s = max(0, (int)$secs);
+  if($s >= 86400) return floor($s / 86400) . "d " . floor(($s % 86400) / 3600) . "h";
+  if($s >= 3600) return floor($s / 3600) . "h " . floor(($s % 3600) / 60) . "m";
+  return floor($s / 60) . "m";
+}
+
+// Status badge text for a host that is not active, "" for active
+function drsm_status_text($hst)
+{
+  if(!isset($hst["status"])) return "";
+  if($hst["status"] == "standby") return "Standby" . ($hst["status_since"] ? " " . drsm_span_text(time() - $hst["status_since"]) : "");
+  if($hst["status"] == "poweredoff") return ($hst["power"] == "off") ? "Powered off" : "Powered off mode";
+  if($hst["status"] == "decommissioned") return "Decommissioned" . ($hst["status_since"] ? " " . date("M j, Y", $hst["status_since"]) : "");
+  return "";
+}
+
+// Status badge for a host that is not active, "" for active
+function drsm_status_badge($hst)
+{
+  $t = drsm_status_text($hst);
+  // The state badge already says Decommissioned, its note and banner
+  // give the date
+  if($hst["status"] == "decommissioned") return "";
+  if($t == "") return "";
+  $cls = array("standby" => "standby", "poweredoff" => "poweredoff", "decommissioned" => "decom");
+  $tip = ($hst["status_note"] != "") ? " title=\"" . h($hst["status_note"]) . "\"" : "";
+  return "<span class=\"hstatus " . h($cls[$hst["status"]]) . "\"{$tip}>" . h($t) . "</span>";
+}
+
+/*
+The state a host counts as in totals and in the worst state of a page,
+site or tile: "" for standby and decommissioned hosts, which count in
+none, ERROR for an offline host. Pages still show the host's own state.
+*/
+function drsm_count_state($hst)
+{
+  if(isset($hst["status"]) && ($hst["status"] == "standby" || $hst["status"] == "decommissioned")) return "";
+  return ($hst["state"] == "OFFLINE") ? "ERROR" : $hst["state"];
+}
+
+/*
+Show decommissioned hosts on the Overview, Heat map, Organizations and
+host lists: decom=1 or decom=0 in the URL, then the drsm_decom cookie,
+like the tier filter. Off by default.
+*/
+function drsm_show_decom()
+{
+  global $WWWvpath;
+  static $v = null;
+  if($v !== null) return $v;
+  if(isset($_GET["decom"]) && ($_GET["decom"] === "1" || $_GET["decom"] === "0")) {
+    $v = ($_GET["decom"] === "1");
+    if(!headers_sent()) {
+      $path = ($WWWvpath != "") ? "{$WWWvpath}/" : "/";
+      if($v) header("Set-Cookie: drsm_decom=1; Path={$path}; Max-Age=31536000; SameSite=Lax", false);
+      else header("Set-Cookie: drsm_decom=; Path={$path}; Max-Age=0; SameSite=Lax", false);
+    }
+    return $v;
+  }
+  $v = (isset($_COOKIE["drsm_decom"]) && $_COOKIE["drsm_decom"] === "1");
+  return $v;
+}
+
+// Decommissioned hosts drsm_load_hosts() left out, and shown
+$DRSM_DECOM = array("hidden" => 0, "shown" => 0);
+
+// "Show decommissioned" link for $page, only when there are some
+function drsm_decom_toggle($page, $args = array())
+{
+  global $DRSM_DECOM;
+  if($DRSM_DECOM["hidden"] + $DRSM_DECOM["shown"] == 0) return "";
+  $on = drsm_show_decom();
+  $n = $on ? $DRSM_DECOM["shown"] : $DRSM_DECOM["hidden"];
+  $label = ($on ? "Hide decommissioned" : "Show decommissioned") . " ({$n})";
+  return "<a class=\"decom-toggle\" href=\"" . h(drsm_url($page, $args + array("decom" => $on ? "0" : "1"))) . "\"" . ($on ? " aria-pressed=\"true\"" : " aria-pressed=\"false\"") . ">" . h($label) . "</a>";
+}
+
+// "2 in standby, 1 powered off." for a page's subline
+function drsm_status_counts_text($c)
+{
+  $p = array();
+  if(!empty($c["STANDBY"])) $p[] = (int)$c["STANDBY"] . " in standby";
+  if(!empty($c["POWEREDOFF"])) $p[] = (int)$c["POWEREDOFF"] . " powered off";
+  return (count($p) > 0) ? ucfirst(implode(", ", $p)) . ", no alerts." : "";
+}
+
+// Banner for the host and trends pages of a host that is not active
+function drsm_status_banner($hst)
+{
+  if(!isset($hst["status"]) || $hst["status"] == "active") return "";
+  if($hst["status"] == "decommissioned") {
+    $t = "Decommissioned" . ($hst["status_since"] ? " on " . date("M j, Y", $hst["status_since"]) : "") . ($hst["status_note"] != "" ? ": " . $hst["status_note"] : "");
+    if($hst["reported_again"]) $t .= ". " . $hst["name"] . " reported again after it was decommissioned, " . date("M j, Y g:i A", $hst["reported_again"]);
+    return "<div class=\"callout decom\">" . drsm_icon("archive") . "<span>" . h($t) . "</span></div>";
+  }
+  if($hst["status"] == "standby") {
+    $t = "In standby" . ($hst["status_since"] ? " for " . drsm_span_text(time() - $hst["status_since"]) : "") . ($hst["status_note"] != "" ? ": " . $hst["status_note"] : "") . ". Checks run, no alerts.";
+    return "<div class=\"callout standby\">" . drsm_icon("pause") . "<span>" . h($t) . "</span></div>";
+  }
+  $t = ($hst["power"] == "off") ? "Powered off. No checks while it is off, no alerts." : "Powered off mode, the host is on. Checks run, no alerts.";
+  if($hst["status_note"] != "") $t = rtrim($t, ".") . ". " . $hst["status_note"];
+  return "<div class=\"callout poweredoff\">" . drsm_icon("pause") . "<span>" . h($t) . "</span></div>";
 }
 
 // True for a host whose platform or group is in $METRICSskip
@@ -465,6 +685,8 @@ in the page header.
 */
 function drsm_load_hosts($scope = null)
 {
+  global $DRSM_DECOM;
+  $DRSM_DECOM = array("hidden" => 0, "shown" => 0);
   if($scope === null) $scope = drsm_scope();
   $hosts = array();
   foreach(drsm_scope_sites($scope) as $site => $s) {
@@ -476,7 +698,13 @@ function drsm_load_hosts($scope = null)
       // Skip hidden files and anything that is not a host directory
       if(substr($name, 0, 1) == ".") continue;
       if(!drsm_valid_host($name) || !is_dir("{$dir}/{$name}")) continue;
-      $hosts[drsm_host_key($name, $site)] = drsm_load_host($name, $site);
+      $hst = drsm_load_host($name, $site);
+      // Decommissioned hosts only with the Show decommissioned switch
+      if($hst["status"] == "decommissioned") {
+        if(!drsm_show_decom()) { $DRSM_DECOM["hidden"]++; continue; }
+        $DRSM_DECOM["shown"]++;
+      }
+      $hosts[drsm_host_key($name, $site)] = $hst;
     }
   }
   uasort($hosts, function($a, $b) {
@@ -495,12 +723,31 @@ function drsm_hosts_by_site($hosts, $sites)
   return $out;
 }
 
+// Add one host to state counts $c: standby hosts count as STANDBY only,
+// decommissioned hosts in none, offline hosts as ERROR and OFFLINE,
+// powered off hosts in their state and POWEREDOFF
+function drsm_count_host(&$c, $hst)
+{
+  $st = isset($hst["status"]) ? $hst["status"] : "active";
+  if($st == "decommissioned") return;
+  if(isset($c["total"])) $c["total"]++;
+  if($st == "standby") {
+    $c["STANDBY"] = isset($c["STANDBY"]) ? $c["STANDBY"] + 1 : 1;
+    return;
+  }
+  if($st == "poweredoff") $c["POWEREDOFF"] = isset($c["POWEREDOFF"]) ? $c["POWEREDOFF"] + 1 : 1;
+  if($hst["state"] == "OFFLINE") $c["OFFLINE"] = isset($c["OFFLINE"]) ? $c["OFFLINE"] + 1 : 1;
+  $k = drsm_count_state($hst);
+  $c[$k] = isset($c[$k]) ? $c[$k] + 1 : 1;
+}
+
 function drsm_host_counts($hosts)
 {
-  $c = array("total" => count($hosts), "OK" => 0, "WARNING" => 0, "ERROR" => 0, "STALE" => 0, "UNKNOWN" => 0,
-             "checks" => 0, "checks_bad" => 0);
+  $c = array("total" => 0, "OK" => 0, "WARNING" => 0, "ERROR" => 0, "STALE" => 0, "UNKNOWN" => 0,
+             "OFFLINE" => 0, "STANDBY" => 0, "POWEREDOFF" => 0, "checks" => 0, "checks_bad" => 0);
   foreach($hosts as $hst) {
-    $c[$hst["state"]] = isset($c[$hst["state"]]) ? $c[$hst["state"]] + 1 : 1;
+    drsm_count_host($c, $hst);
+    if(drsm_count_state($hst) == "") continue;
     foreach($hst["plugins"] as $p) {
       $c["checks"]++;
       if($p["state"] == "ERROR" || $p["state"] == "WARNING") $c["checks_bad"]++;
