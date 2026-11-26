@@ -240,8 +240,7 @@ than `OFFLINE_HOURS` (default 4, from the host file, the site file or
 newer than `OFFLINE_HOURS`. Alerts for active hosts are unchanged: a
 failed ping or SSH login is an error as before.
 
-**Agent hosts** (`wra`, `lra`) in standby or powered off: when the agent
-report is missing or older than `OFFLINE_HOURS`, the runner skips the `windows/*` or
+**Agent hosts** (`wra`, `lra`): when the agent report is missing or older than `OFFLINE_HOURS`, the runner skips the `windows/*` or
 `linux/*` plugins, so nothing is checked on old data, and writes one
 line, for example
 `ERROR - web1 is not reporting, agent report missing for 4h 10m`,
@@ -249,10 +248,15 @@ and the agent report age metric (`lra_report_age_seconds`,
 `wra_report_age_seconds`) for the dashboard and `host_status.php`. A
 host that never sent a report is still left to `windows/checkin` or
 `linux/checkin`.
-An active agent host still runs its plugins on the last agent report
-as before (`windows/checkin` and `linux/checkin` warn at 48 hours and
-alert at 15 days), and the dashboard shows it Offline after
-`OFFLINE_HOURS`.
+**Active agent hosts now alert after `OFFLINE_HOURS`** (default 4):
+the line is an ERROR, so it emails, pushes (DEV and QA inside their
+push hours) and texts for OPS, with the usual 4 hour throttle. Before
+1.36 an old agent report only warned at 48 hours (`windows/checkin`,
+`linux/checkin`) and alerted at 15 days. A laptop or VM that is off
+overnight or on weekends should get a larger `OFFLINE_HOURS` in its
+host file (such as `OFFLINE_HOURS=72`), or `STATUS=poweredoff`.
+`OFFLINE_HOURS=0` turns the check off for a host. Standby and powered
+off hosts never alert.
 
 **Standby** hosts run every check and keep their reports and metrics
 history, but are left out of the errors that alert. Their report adds

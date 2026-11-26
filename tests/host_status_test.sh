@@ -250,6 +250,24 @@ run -n
 expect "never reported: checkin plugin runs" "${R}/systems/new1/new1_report.txt" "=== linux/checkin [ERROR]"
 rm -f "${T}/hosts/new1.conf"
 rm -rf "${R}/systems/new1"
+# An active agent host that stops reporting alerts like any active error
+rm -rf "${T}/tmp/var"
+rm -f "${T}/fake/mail.log"
+run
+expect "standby agent not reporting sends no alert" "${T}/run.log" "All systems check good"
+printf 'PLATFORM=linux\nCOLLECTOR=lra\nLRA_REPORTS_DIR=%s\nPLUGINS="linux/checkin linux/resources"\n' "${RPT}" > "${T}/hosts/ag3.conf"
+agent_report ag3 "$((now - 5 * 3600))"
+run
+rc=$?
+expect "active agent: not reporting is an error" "${R}/systems/ag3/ag3_report.txt" "ERROR - ag3 is not reporting, agent report missing for 5h"
+reject "active agent: no linux plugins" "${R}/systems/ag3/ag3_report.txt" "=== linux/"
+if [ ${rc} -eq 2 ]; then pass "active agent not reporting exits 2"; else fail "active agent not reporting exit ${rc}, expected 2"; fi
+expect "active agent not reporting alerts" "${T}/fake/mail.log" "ALERT"
+printf 'OFFLINE_HOURS=12\n' >> "${T}/hosts/ag3.conf"
+run -n
+expect "larger OFFLINE_HOURS for a host off overnight: plugins run" "${R}/systems/ag3/ag3_report.txt" "=== linux/checkin ["
+rm -f "${T}/hosts/ag3.conf" "${T}/fake/mail.log" "${RPT}/ag3_linux_report_agent.txt"
+rm -rf "${R}/systems/ag3" "${T}/tmp/var"
 
 echo "== decommissioned"
 mkdir -p "${R}/systems/old2/archive"

@@ -54,13 +54,16 @@ DEVIATIONS.md D1, D3, D4, D6, D10, D14):
   `$OFFLINEhours` in `drsm.php`). Stale stays for reports between
   `STALE_MINUTES` and `OFFLINE_HOURS`. Alerts for active hosts are
   unchanged.
-- Standby and powered off agent hosts (`wra`, `lra`) whose agent report
-  is missing or older than `OFFLINE_HOURS`: the runner skips the `windows/*` or `linux/*`
+- Agent hosts (`wra`, `lra`) whose agent report is missing or older
+  than `OFFLINE_HOURS`: the runner skips the `windows/*` or `linux/*`
   plugins (no checks on old data) and writes
-  `<host> is not reporting, agent report missing for 4h 10m` with the
-  agent report age metric.
-  Active agent hosts run their plugins as before and show Offline on
-  the dashboard.
+  `ERROR - <host> is not reporting, agent report missing for 4h 10m`
+  with the agent report age metric. **Active agent hosts now alert
+  after `OFFLINE_HOURS` (4 hours)**, where before an old agent report
+  warned at 48 hours and alerted at 15 days. Give a laptop or VM that
+  is off overnight a larger `OFFLINE_HOURS` in its host file, or
+  `STATUS=poweredoff`; `OFFLINE_HOURS=0` turns the check off. A host
+  that never sent a report is still left to the checkin plugin.
 - `utils/drsm_host_status.sh`: shows or sets a host's status (dry run
   unless `--apply`, backs up the host file to `etc/hosts/removed/`),
   `--note`, `--reuse` (a decommissioned name used again, same history),

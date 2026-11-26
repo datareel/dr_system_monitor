@@ -850,7 +850,8 @@ do
 	    seen="${agenttime}"
 	    if [ "${seen}" == "" ]; then seen=$(json_field agent_time "${hostreports}/status.json"); fi
 	    # A host that never sent a report is left to the checkin plugin
-	    if [ "${seen}" != "" ] && [ $((ETIME - seen)) -gt $((offlinehours * 3600)) ]; then
+	    # OFFLINE_HOURS=0 turns the check off
+	    if [ "${seen}" != "" ] && [ "${offlinehours}" -gt 0 ] && [ $((ETIME - seen)) -gt $((offlinehours * 3600)) ]; then
 		offline="agent"
 		agentnote="${host} is not reporting, agent report missing for $(drsm_span_text $((ETIME - seen)))"
 	    fi
@@ -912,11 +913,9 @@ do
     elif [ "${connect}" == "fail" ]; then
 	echo "ERROR - System report script cannot connect to ${host} with collector ${collector}, ${HCONF[DESCRIPTION]}" | tee -a "${body}" "${logfile}"
 	if [ "${quiet}" == "0" ]; then has_errors="1"; fi
-    elif [ "${agentnote}" != "" ] && [ "${hstatus}" != "active" ]; then
-	# No checks on an old agent report. Active agent hosts still run
-	# the plugins on it as before (windows/checkin and linux/checkin
-	# warn at 48 hours and alert at 15 days), the dashboard shows them
-	# offline.
+    elif [ "${agentnote}" != "" ]; then
+	# No checks on an old agent report. An ERROR, so an active host
+	# alerts as any other active host error does.
 	agentlevel="ERROR"
 	echo "${agentlevel} - ${agentnote}" >> "${notes}"
 	echo "INFO - Skipping plugins, the agent report is too old to check" >> "${body}"

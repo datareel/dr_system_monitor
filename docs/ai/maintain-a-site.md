@@ -91,6 +91,10 @@ the same prefix when you run a script by hand.
 - `OFFLINE_HOURS` (default 4) in `~/.drsm.sh`, a site file or a host
   file: hours with no report before a host is Offline on the
   dashboard.
+- Active Windows and Linux agent hosts alert (ERROR, not reporting)
+  when their agent report is older than `OFFLINE_HOURS`. Give a laptop
+  or VM that is off overnight a larger `OFFLINE_HOURS` in its host
+  file (such as `OFFLINE_HOURS=72`), or `STATUS=poweredoff`.
 - `utils/drsm_preflight.sh` lists hosts by status and warns for hosts
   powered off for 30 days or more.
 

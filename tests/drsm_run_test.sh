@@ -294,6 +294,8 @@ if [ ! -f "${T}/hosts/good1.conf" ]; then pass "dry run writes nothing"; else fa
 HOME="${T}/home" bash "${TOPdir}/utils/wra_hosts.sh" --apply > "${T}/wra.log" 2>&1
 expect "wra_hosts.sh writes host files" "${T}/hosts/good1.conf" "COLLECTOR=wra"
 printf 'HOST=never1\nPLATFORM=windows\nCOLLECTOR=wra\nPROBES=""\nPLUGINS="windows/checkin"\n' > "${T}/hosts/never1.conf"
+# OFFLINE_HOURS=0: the plugins still check the 20 day old report
+echo "OFFLINE_HOURS=0" >> "${T}/hosts/old1.conf"
 run -n
 G="${R}/systems/good1/good1_report.txt"
 O="${R}/systems/old1/old1_report.txt"
@@ -322,6 +324,15 @@ expect "quoted adapter name" "${G}" "METRIC nic_rx_bytes{nic=\"Wi-Fi 'Office'\"}
 expect "sample time for rates" "${G}" "METRIC sample_etime="
 expect "old report values not checked" "${O}" "resource use not checked"
 expect "host with no report" "${R}/systems/never1/never1_report.txt" "never1 has never sent a Windows agent report"
+# Active agent host past OFFLINE_HOURS: one error, no plugins, an alert
+sed -i '/^OFFLINE_HOURS=0$/d' "${T}/hosts/old1.conf"
+run -n
+rc=$?
+expect "old report: active agent host is not reporting" "${O}" "ERROR - old1 is not reporting, agent report missing for 20d"
+if ! grep -q "=== windows/" "${O}"; then pass "old report: windows plugins skipped"; else fail "old report: windows plugins ran on old data"; fi
+expect "old report: in the errors report" "${R}/system_health_report_errors.txt" "old1 is not reporting"
+if [ ${rc} -eq 2 ]; then pass "old report: active agent host error exits 2"; else fail "old report: exit ${rc}, expected 2"; fi
+expect "never reported: still left to checkin" "${R}/systems/never1/never1_report.txt" "never1 has never sent a Windows agent report"
 
 echo "== metrics history"
 printf 'HOST=box1\nCOLLECTOR=local\nPROBES=""\nPLUGINS="core/memory core/cpu storage/disk"\ncore_cpu_SAMPLE_SECS=1\n' > "${T}/hosts/box1.conf"
