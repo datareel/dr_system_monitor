@@ -6,7 +6,7 @@
 # Shell: BASH shell
 # Original Author(s): DataReel Software Development
 # File Creation Date: 10/29/2026
-# Date Last Modified: 10/29/2026
+# Date Last Modified: 11/26/2026
 #
 # Version control: 1.00
 #
@@ -60,6 +60,10 @@ function lra_report_path()
     local name="${HCONF[LRA_NAME]:-${1%%.*}}"
     echo "${dir%/}/${name,,}_linux_report_agent.txt"
 }
+
+# The agent report the plugins read, for the not reporting check in
+# drsm_run.sh
+function collector_agent_report() { lra_report_path "${1}"; }
 
 # A missing or old report is reported by the linux/checkin plugin,
 # so the host is always reachable

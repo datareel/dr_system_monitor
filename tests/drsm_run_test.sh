@@ -6,7 +6,7 @@
 # Shell: BASH shell
 # Original Author(s): DataReel Software Development
 # File Creation Date: 10/23/2026
-# Date Last Modified: 10/23/2026
+# Date Last Modified: 11/26/2026
 #
 # Version control: 1.00
 #
@@ -118,6 +118,10 @@ expect "host setting overrides manifest" "${B1}" "=== core/load [ERROR]"
 expect "disk warning from WARN=0" "${B1}" "=== storage/disk [WARNING]"
 expect "missing plugin reported" "${B1}" "Plugin core/nosuch for box1 is not installed"
 expect "status.json written" "${R}/systems/box1/status.json" '{"id":"core/load","state":"ERROR"'
+expect "host status header" "${B1}" "STATUS:active"
+expect "offline hours header" "${B1}" "OFFLINE_HOURS:4"
+expect "host status in status.json" "${R}/systems/box1/status.json" '"status":"active"'
+if [ ! -f "${R}/systems/box1/status.log" ]; then pass "active host writes no status.log"; else fail "active host wrote a status.log"; fi
 expect "errors file has the load error" "${R}/system_health_report_errors.txt" "15 minute load average"
 if [ ${rc} -eq 2 ]; then pass "errors exit 2"; else fail "errors exit ${rc}, expected 2"; fi
 if [ ! -f "${R}/systems/box2/box2_report.txt" ]; then pass "dev host skipped in production run"; else fail "dev host ran in production"; fi

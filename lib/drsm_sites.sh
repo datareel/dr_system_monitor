@@ -6,7 +6,7 @@
 # Shell: BASH shell
 # Original Author(s): DataReel Software Development
 # File Creation Date: 10/27/2026
-# Date Last Modified: 10/27/2026
+# Date Last Modified: 11/26/2026
 #
 # Version control: 1.00
 #
@@ -36,6 +36,9 @@
 #   ${SITESdir}/<org>.org          NAME, CONTACT, LINK
 #   ${SITESdir}/<org>/<site>.site  NAME, LOCATION, TZ, ALERT_EMAIL,
 #                                  ALERT_EMAIL_<TIER>, STALE_MINUTES,
+#                                  OFFLINE_HOURS, POWEREDOFF_WARN_DAYS,
+#                                  POWEREDOFF_ERROR_DAYS (host status,
+#                                  a host file can set them too),
 #                                  COLLECTOR_ID, LINK, and any
 #                                  host key or plugin setting as a
 #                                  default for the site's hosts
@@ -47,10 +50,15 @@
 #
 # Needs lib/drsm_conf.sh.
 # -----------------------------------------------------------
+# Host status helpers, see lib/drsm_status.sh
+if ! declare -F drsm_status_last > /dev/null; then
+    # shellcheck source=lib/drsm_status.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/drsm_status.sh"
+fi
 DRSM_LEGACY_SITE="default/default"
 # Keys that describe a site, every other key in a site file is a host
 # default
-DRSM_SITE_KEYS="NAME LOCATION TZ ALERT_EMAIL STALE_MINUTES COLLECTOR_ID LINK"
+DRSM_SITE_KEYS="NAME LOCATION TZ ALERT_EMAIL STALE_MINUTES OFFLINE_HOURS POWEREDOFF_WARN_DAYS POWEREDOFF_ERROR_DAYS COLLECTOR_ID LINK"
 
 function drsm_sites_dir()
 {
@@ -227,9 +235,11 @@ function drsm_json_str()
 function drsm_host_state()
 {
     # Worst state of host report directory $1, from its status.json and
-    # report, STALE when it is older than $2 minutes. Prints
-    # "<state> <epoch> <group>".
-    local dir="${1}" stale="${2}" h json t g state="OK" s
+    # report, STALE when it is older than $2 minutes, OFFLINE when it is
+    # older than $3 hours (default 4) or the run found it offline.
+    # Prints "<state> <epoch> <group> <status>", the status from
+    # lib/drsm_status.sh.
+    local dir="${1}" stale="${2}" offh="${3:-4}" h json t g state="OK" s st off pw
     h=$(basename "${dir}")
     json=""
     if [ -f "${dir}/status.json" ]; then json=$(< "${dir}/status.json"); fi
@@ -261,7 +271,20 @@ function drsm_host_state()
     if [ "${stale:-0}" -gt 0 ] && [ "${t}" -gt 0 ] && [ $(( $(date +%s) - t )) -gt $(( stale * 60 )) ] && [ "${state}" != "ERROR" ]; then
 	state="STALE"
     fi
-    echo "${state} ${t} ${g}"
+    st=$(grep -o '"status":"[a-z]*"' <<< "${json}" | head -n 1 | cut -d'"' -f4)
+    off=$(grep -o '"offline":"[a-z]*"' <<< "${json}" | head -n 1 | cut -d'"' -f4)
+    pw=$(grep -o '"power":"[a-z]*"' <<< "${json}" | head -n 1 | cut -d'"' -f4)
+    if drsm_status_decommissioned "${dir}"; then st="decommissioned"; fi
+    if [ "${st}" == "" ]; then st="active"; fi
+    if [[ ! "${offh}" =~ ^[0-9]+$ ]]; then offh=4; fi
+    if [ "${st}" == "decommissioned" ]; then
+	state="DECOMMISSIONED"
+    elif [ "${pw}" != "off" ]; then
+	# A powered off host that is off writes a short report every run
+	if [ "${off}" != "" ]; then state="OFFLINE"; fi
+	if [ "${offh}" -gt 0 ] && [ "${t}" -gt 0 ] && [ $(( $(date +%s) - t )) -gt $(( offh * 3600 )) ]; then state="OFFLINE"; fi
+    fi
+    echo "${state} ${t} ${g} ${st}"
 }
 
 function drsm_links_json()
@@ -330,12 +353,14 @@ function drsm_write_site_json()
     # Write site.json for site $1 in its report directory: the site, the
     # collector that wrote it and the state of every host reporting there
     local site="${1}" root d h st t g sep="" tmp
-    local -A sc=() oc=() n=([ok]=0 [warning]=0 [error]=0 [stale]=0)
-    local hosts=""
+    local -A sc=() oc=() n=([ok]=0 [warning]=0 [error]=0 [stale]=0 [offline]=0 [standby]=0 [poweredoff]=0)
+    local hosts="" hs offh
     drsm_read_site "${site}" sc
     if [ -f "$(drsm_org_file "${site%%/*}")" ]; then drsm_read_conf "$(drsm_org_file "${site%%/*}")" oc; fi
     local stale="${sc[STALE_MINUTES]:-60}"
     if [[ ! "${stale}" =~ ^[0-9]+$ ]]; then stale=60; fi
+    offh="${sc[OFFLINE_HOURS]:-${OFFLINE_HOURS:-4}}"
+    if [[ ! "${offh}" =~ ^[0-9]+$ ]]; then offh=4; fi
     root=$(drsm_site_root "${site}")
     mkdir -p "${root}/systems"
     shopt -s nullglob
@@ -343,14 +368,21 @@ function drsm_write_site_json()
 	d="${d%/}"
 	h=$(basename "${d}")
 	if [ "${h:0:1}" == "." ]; then continue; fi
-	read -r st t g <<< "$(drsm_host_state "${d}" "${stale}")"
+	read -r st t g hs <<< "$(drsm_host_state "${d}" "${stale}" "${offh}")"
+	# Standby hosts have their own count, decommissioned ones none,
+	# offline ones count as errors too
+	if [ "${hs}" == "standby" ]; then st="STANDBY"; fi
+	if [ "${hs}" == "poweredoff" ]; then n[poweredoff]=$((n[poweredoff] + 1)); fi
 	case "${st}" in
+	    DECOMMISSIONED) ;;
+	    STANDBY) n[standby]=$((n[standby] + 1)) ;;
+	    OFFLINE) n[offline]=$((n[offline] + 1)); n[error]=$((n[error] + 1)) ;;
 	    OK) n[ok]=$((n[ok] + 1)) ;;
 	    WARNING) n[warning]=$((n[warning] + 1)) ;;
 	    STALE) n[stale]=$((n[stale] + 1)) ;;
 	    *) n[error]=$((n[error] + 1)) ;;
 	esac
-	hosts+="${sep}{\"host\":$(drsm_json_str "${h}"),\"group\":$(drsm_json_str "${g}"),\"state\":\"${st}\",\"time\":${t}}"
+	hosts+="${sep}{\"host\":$(drsm_json_str "${h}"),\"group\":$(drsm_json_str "${g}"),\"state\":\"${st}\",\"status\":\"${hs}\",\"time\":${t}}"
 	sep=","
     done
     shopt -u nullglob
@@ -363,7 +395,8 @@ function drsm_write_site_json()
 	printf '"org_name":%s,"org_contact":%s,' "$(drsm_json_str "${oc[NAME]:-${site%%/*}}")" "$(drsm_json_str "${oc[CONTACT]}")"
 	# 0 when the site file sets none: the dashboard's $STALEminutes applies
 	printf '"collector":%s,"time":%s,"stale_minutes":%s,' "$(drsm_json_str "$(drsm_collector_id)")" "$(date +%s)" "${sc[STALE_MINUTES]:-0}"
-	printf '"counts":{"ok":%s,"warning":%s,"error":%s,"stale":%s},' "${n[ok]}" "${n[warning]}" "${n[error]}" "${n[stale]}"
+	printf '"offline_hours":%s,' "${offh}"
+	printf '"counts":{"ok":%s,"warning":%s,"error":%s,"stale":%s,"offline":%s,"standby":%s,"poweredoff":%s},' "${n[ok]}" "${n[warning]}" "${n[error]}" "${n[stale]}" "${n[offline]}" "${n[standby]}" "${n[poweredoff]}"
 	# Site links, and the org's links for every site of the org
 	printf '"links":%s,"org_links":%s,' "$(drsm_links_json "$(drsm_site_file "${site}")")" "$(drsm_links_json "$(drsm_org_file "${site%%/*}")")"
 	printf '"hosts":[%s]}\n' "${hosts}"

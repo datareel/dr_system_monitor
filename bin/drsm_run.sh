@@ -6,7 +6,7 @@
 # Shell: BASH shell
 # Original Author(s): DataReel Software Development
 # File Creation Date: 10/23/2026
-# Date Last Modified: 11/24/2026
+# Date Last Modified: 11/26/2026
 #
 # Version control: 1.00
 #
@@ -78,6 +78,8 @@ source "${DRSMHOME}/lib/drsm_sites.sh"
 source "${DRSMHOME}/lib/drsm_ansible.sh"
 # shellcheck source=lib/drsm_notify.sh
 source "${DRSMHOME}/lib/drsm_notify.sh"
+# shellcheck source=lib/drsm_status.sh
+source "${DRSMHOME}/lib/drsm_status.sh"
 
 if [ "${HOSTSdir}" == "" ]; then HOSTSdir="${DRSMHOME}/etc/hosts"; fi
 if [ "${PLUGINSdir}" == "" ]; then PLUGINSdir="${DRSMHOME}/plugins"; fi
@@ -506,7 +508,14 @@ function write_status_json()
     # Per host plugin states for the web pages, $1 == output file
     local id sep=""
     {
-	printf '{"host":"%s","group":"%s","time":%s,"plugins":[' "${HCONF[HOST]}" "${HCONF[GROUP]}" "${ETIME}"
+	printf '{"host":"%s","group":"%s","time":%s,' "${HCONF[HOST]}" "${HCONF[GROUP]}" "${ETIME}"
+	# Host status, see lib/drsm_status.sh: offline is ping, connect or
+	# agent, power is on or off for a powered off host
+	printf '"status":"%s","offline":"%s","power":"%s",' "${hstatus:-active}" "${offline}" "${power}"
+	if [ "${STATUS_SINCE}" != "" ]; then printf '"status_since":%s,' "${STATUS_SINCE}"; fi
+	if [ "${laston}" != "" ]; then printf '"last_on":%s,' "${laston}"; fi
+	if [ "${agenttime}" != "" ]; then printf '"agent_time":%s,' "${agenttime}"; fi
+	printf '"plugins":['
 	for id in "${PLIST[@]}"; do
 	    printf '%s{"id":"%s","state":"%s","secs":%s}' "${sep}" "${id}" "${PSTATE[${id}]}" "${PSECS[${id}]:-0}"
 	    sep=","
@@ -528,6 +537,7 @@ function list_hosts()
 	owner=""
 	if ! drsm_site_owned "${HCONF[SITE]}"; then owner=", run by another collector, not $(drsm_collector_id)"; fi
 	echo "  site:    ${HCONF[SITE]}${owner}"
+	echo "  status:  ${HCONF[STATUS]:-active}"
 	echo "  probes:  ${HCONF[PROBES]:-none}"
 	echo "  plugins: ${HCONF[PLUGINS]:-none}"
 	for id in ${HCONF[PROBES]} ${HCONF[PLUGINS]}; do
@@ -597,6 +607,7 @@ statusfile="${OUTPUTdir}/status.txt"
 errorfile="${OUTPUTdir}/errors.txt"
 checkfile="${OUTPUTdir}/check_status.txt"
 checkerrors="${OUTPUTdir}/check_errors.txt"
+quietfile="${OUTPUTdir}/quiet_hosts.txt"
 PROGRAMname="$0"
 MINold="30"
 has_errors="0"
@@ -617,6 +628,7 @@ CreateLockFile
 : > "${errorfile}"
 : > "${checkfile}"
 : > "${checkerrors}"
+: > "${quietfile}"
 : > "${logfile}"
 
 DATEEXT=$(date +%Y%m%d_%H%M%S)
@@ -632,6 +644,56 @@ echo "DRSM status report, ${datetime}" >> "${checkfile}"
 echo "Our report type is set to: ${group^^}" >> "${checkfile}"
 if [ "${ssfx}" != "" ]; then echo "Site: ${runsite} ${SCONF[NAME]}" >> "${checkfile}"; fi
 
+function host_setting()
+{
+    # Setting $1 for the current host: host file (or _defaults.conf),
+    # else site file, else ~/.drsm.sh, else $2
+    local v="${HCONF[${1}]}"
+    if [ "${v}" == "" ]; then v="${SCONF[${1}]}"; fi
+    if [ "${v}" == "" ]; then v="${!1}"; fi
+    if [ "${v}" == "" ]; then v="${2}"; fi
+    echo "${v}"
+}
+
+function host_number()
+{
+    # Whole number setting $1 for the current host, $2 when not set or
+    # not a number
+    local v
+    v=$(host_setting "${1}" "${2}")
+    if [[ ! "${v}" =~ ^[0-9]+$ ]]; then v="${2}"; fi
+    echo "${v}"
+}
+
+function host_status_sync()
+{
+    # Compare the host file's STATUS ($1) with the last status line in
+    # status.log ($2) and add a line when they differ. Sets STATUS_SINCE
+    # and STATUS_NOTE. A host with no status.log is active.
+    local want="${1}" log="${2}" last t s n
+    STATUS_SINCE=""
+    STATUS_NOTE=""
+    if last=$(drsm_status_last "${log}"); then
+	IFS=$'\t' read -r t s n <<< "${last}"
+    else
+	t=""; s="active"; n=""
+    fi
+    if [ "${s}" != "${want}" ]; then
+	n="${HCONF[STATUS_NOTE]:-set in ${HCONF[SOURCE]##*/}}"
+	t="${ETIME}"
+	drsm_status_append "${log}" "${t}" "${want}" "${n}"
+	log "INFO - ${host} status changed from ${s} to ${want}"
+    fi
+    STATUS_SINCE="${t}"
+    STATUS_NOTE="${n}"
+}
+
+function json_field()
+{
+    # Number field $1 of JSON file $2, empty when missing
+    if [ -f "${2}" ]; then grep -o "\"${1}\":[0-9]*" "${2}" | head -n 1 | cut -d: -f2; fi
+}
+
 for src in "${HOSTSOURCES[@]}"
 do
     load_host "${src}"
@@ -639,11 +701,56 @@ do
     host="${HCONF[HOST]}"
     if [ "${singletesthost}" != "" ] && [ "${host}" != "${singletesthost}" ]; then continue; fi
     if [ "${HCONF[ENABLED],,}" == "no" ]; then log "INFO - ${host} is disabled, skipping"; continue; fi
+    STATUS_SINCE=""
+    STATUS_NOTE=""
+
+    # Host status, see lib/drsm_status.sh
+    hostreports="${SITEROOT}/systems/${host}"
+    statuslog="${hostreports}/${DRSM_STATUS_LOG}"
+    hstatus="${HCONF[STATUS],,}"
+    badstatus=""
+    if [ "${hstatus}" == "" ]; then hstatus="active"; fi
+    if ! drsm_status_valid "${hstatus}"; then badstatus="${HCONF[STATUS]}"; hstatus="active"; fi
+    if [ "${hstatus}" == "decommissioned" ]; then
+	# Nothing runs and nothing is rewritten. A host with no reports
+	# folder gets none.
+	if [ -d "${hostreports}" ]; then host_status_sync "${hstatus}" "${statuslog}"; fi
+	log "INFO - ${host} is decommissioned${STATUS_SINCE:+ since $(date -d "@${STATUS_SINCE}" '+%F')}, skipping"
+	if [ -d "${hostreports}" ] && [ "${STATUS_SINCE}" != "" ]; then
+	    # An agent that still sends reports: noted for the dashboard
+	    collector="${HCONF[COLLECTOR]}"
+	    unset -f collector_agent_report
+	    if [ -f "${DRSMHOME}/collectors/${collector}.sh" ]; then
+		# shellcheck source=collectors/wra.sh
+		source "${DRSMHOME}/collectors/${collector}.sh"
+	    fi
+	    if declare -F collector_agent_report > /dev/null; then
+		agentfile=$(collector_agent_report "${host}")
+		at=$(sed -n 's/^ETIME: *//p' "${agentfile}" 2> /dev/null | head -1 | tr -d '\r')
+		if [[ "${at}" =~ ^[0-9]+$ ]] && [ "${at}" -gt "${STATUS_SINCE}" ]; then
+		    log "INFO - ${host} reported again after it was decommissioned"
+		    echo "${at}" > "${hostreports}/agent_after_decommission"
+		fi
+	    fi
+	fi
+	continue
+    fi
+    if [ "${hstatus}" != "active" ] || [ -f "${statuslog}" ]; then host_status_sync "${hstatus}" "${statuslog}"; fi
+    offlinehours=$(host_number OFFLINE_HOURS 4)
+    offwarndays=$(host_number POWEREDOFF_WARN_DAYS 14)
+    offerrdays=$(host_number POWEREDOFF_ERROR_DAYS 30)
+    # Standby and powered off hosts never alert, a powered off host
+    # with POWEREDOFF_ALERTS=yes alerts while it is on
+    quiet="0"
+    if [ "${hstatus}" == "standby" ] || [ "${hstatus}" == "poweredoff" ]; then quiet="1"; fi
 
     log "Starting checks on ${host} ${HCONF[DESCRIPTION]}"
     hostdir="${OUTPUTdir}/${host}"
     mkdir -p "${hostdir}"
     report="${hostdir}/${host}_report.txt"
+    headf="${hostdir}/head.txt"
+    body="${hostdir}/body.txt"
+    notes="${hostdir}/notes.txt"
     PSTATE=()
     PSECS=()
     PLIST=()
@@ -655,13 +762,24 @@ do
 	echo "DESCRIPTION:${HCONF[DESCRIPTION]}"
 	echo "IMPACT:${HCONF[IMPACT]}"
 	echo "GROUP:${HCONF[GROUP]}"
+	echo "STATUS:${hstatus}"
+	echo "STATUS_SINCE:${STATUS_SINCE}"
+	echo "OFFLINE_HOURS:${offlinehours}"
 	echo "PLATFORM:${HCONF[PLATFORM]}"
 	echo "COLLECTOR:${HCONF[COLLECTOR]}"
 	if [ "${ssfx}" != "" ]; then echo "SITE:${runsite}"; fi
 	echo "PROBES:${HCONF[PROBES]}"
 	echo "PLUGINS:${HCONF[PLUGINS]}"
 	echo ""
-    } > "${report}"
+    } > "${headf}"
+    : > "${body}"
+    : > "${notes}"
+    if [ "${badstatus}" != "" ]; then
+	echo "WARNING - ${host} STATUS=${badstatus} is not ${DRSM_STATUSES// /, }, run as active" >> "${notes}"
+    fi
+    if [ "${hstatus}" == "standby" ]; then
+	echo "INFO - ${host} is in standby for $(drsm_span_text $((ETIME - ${STATUS_SINCE:-${ETIME}})))${STATUS_NOTE:+: ${STATUS_NOTE}}" >> "${notes}"
+    fi
 
     # Sort the listed plugins by where they run
     probes=()
@@ -669,7 +787,7 @@ do
     for id in ${HCONF[PROBES]} ${HCONF[PLUGINS]}
     do
 	if ! load_manifest "${id}"; then
-	    record_section "${report}" "${id}" "WARNING" "0" "WARNING - Plugin ${id} for ${host} is not installed in ${PLUGINSdir}"$'\n'
+	    record_section "${body}" "${id}" "WARNING" "0" "WARNING - Plugin ${id} for ${host} is not installed in ${PLUGINSdir}"$'\n'
 	    continue
 	fi
 	if ! platform_ok; then
@@ -681,72 +799,164 @@ do
 
     # Probes run here, against the host
     host_down="0"
+    probeerr="0"
     if [ ${#probes[@]} -gt 0 ]
     then
 	job="${hostdir}/probe_job.sh"
 	job_start "${job}" "${DRSMHOME}"
 	for id in "${probes[@]}"; do load_manifest "${id}"; job_line "${id}" probe.sh >> "${job}"; done
 	bash "${job}" > "${hostdir}/probe_out.txt" 2>&1
-	before=$(wc -l < "${report}")
-	parse_job "${hostdir}/probe_out.txt" "${report}" "${probes[@]}"
-	tail -n +$((before + 1)) "${report}" >> "${checkfile}"
+	before=$(wc -l < "${body}")
+	parse_job "${hostdir}/probe_out.txt" "${body}" "${probes[@]}"
 	if [ "${PSTATE[network/ping]}" == "ERROR" ]; then host_down="1"; fi
 	for id in "${probes[@]}"; do
-	    if [ "${PSTATE[${id}]}" == "ERROR" ]; then
+	    if [ "${PSTATE[${id}]}" == "ERROR" ]; then probeerr="1"; break; fi
+	done
+	if [ "${quiet}" == "0" ]; then
+	    tail -n +$((before + 1)) "${body}" >> "${checkfile}"
+	    if [ "${probeerr}" == "1" ]; then
 		check_errors="1"
 		grep -h "^ERROR - \|^IMPACT - " "${hostdir}/probe_out.txt" >> "${checkerrors}"
-		break
 	    fi
-	done
-    else
+	fi
+    elif [ "${quiet}" == "0" ]; then
 	echo "INFO - Network connectivity skipped for ${host}, ${HCONF[DESCRIPTION]}" >> "${checkfile}"
+    fi
+    if [ "${quiet}" == "1" ]; then
+	echo "INFO - ${host} is in $(drsm_status_label "${hstatus}") mode, connectivity checks not alerted" >> "${checkfile}"
     fi
 
     if [ "${mode}" == "probes" ]; then continue; fi
 
-    # Remote plugins run on the host through its collector
-    if [ ${#remotes[@]} -eq 0 ]; then
-	:
-    elif [ "${host_down}" == "1" ]; then
-	echo "INFO - Skipping plugins, ${host} did not answer ping" >> "${report}"
-    elif [ "${HCONF[COLLECTOR]}" == "none" ]; then
-	echo "INFO - Skipping SSH system checks" >> "${report}"
-    else
-	collector="${HCONF[COLLECTOR]}"
-	if [ "${collector}" == "ssh" ]; then collector="ssh-${HCONF[PLATFORM]}"; fi
-	if [ ! -f "${DRSMHOME}/collectors/${collector}.sh" ]; then
-	    echo "INFO - No ${collector} collector yet, skipping plugins on ${host}" >> "${report}"
-	else
-	    # shellcheck source=collectors/local.sh
-	    source "${DRSMHOME}/collectors/${collector}.sh"
-	    if ! collector_check "${host}"; then
-		echo "ERROR - System report script cannot connect to ${host} with collector ${collector}, ${HCONF[DESCRIPTION]}" | tee -a "${report}" "${logfile}"
-		has_errors="1"
-	    else
-		if ! collector_sync "${host}" "${remotes[@]}"; then
-		    echo "WARNING - Cannot copy plugins to ${host} with collector ${collector}" >> "${report}"
-		fi
-		job="${hostdir}/remote_job.sh"
-		job_start "${job}" "${COLLECTOR_BASE}"
-		for id in "${remotes[@]}"; do load_manifest "${id}"; job_line "${id}" check.sh >> "${job}"; done
-		collector_exec "${host}" "${job}" > "${hostdir}/remote_out.txt" 2>&1
-		parse_job "${hostdir}/remote_out.txt" "${report}" "${remotes[@]}"
+    # Can the remote plugins run: the collector connects, and an agent
+    # host's agent report is recent
+    collector="${HCONF[COLLECTOR]}"
+    if [ "${collector}" == "ssh" ]; then collector="ssh-${HCONF[PLATFORM]}"; fi
+    connect="none"
+    offline=""
+    agentnote=""
+    agenttime=""
+    if [ "${host_down}" == "1" ]; then offline="ping"; fi
+    if [ ${#remotes[@]} -gt 0 ] && [ "${host_down}" == "0" ] && [ "${HCONF[COLLECTOR]}" != "none" ] && [ -f "${DRSMHOME}/collectors/${collector}.sh" ]; then
+	unset -f collector_agent_report
+	# shellcheck source=collectors/local.sh
+	source "${DRSMHOME}/collectors/${collector}.sh"
+	if collector_check "${host}"; then connect="ok"; else connect="fail"; offline="connect"; fi
+	if [ "${connect}" == "ok" ] && declare -F collector_agent_report > /dev/null; then
+	    # Agent hosts: the last agent report, or the last one seen
+	    agentfile=$(collector_agent_report "${host}")
+	    agenttime=$(sed -n 's/^ETIME: *//p' "${agentfile}" 2> /dev/null | head -1 | tr -d '\r')
+	    if [[ ! "${agenttime}" =~ ^[0-9]+$ ]]; then agenttime=""; fi
+	    seen="${agenttime}"
+	    if [ "${seen}" == "" ]; then seen=$(json_field agent_time "${hostreports}/status.json"); fi
+	    # A host that never sent a report is left to the checkin plugin
+	    if [ "${seen}" != "" ] && [ $((ETIME - seen)) -gt $((offlinehours * 3600)) ]; then
+		offline="agent"
+		agentnote="${host} is not reporting, agent report missing for $(drsm_span_text $((ETIME - seen)))"
 	    fi
+	    if [ "${agenttime}" == "" ]; then agenttime="${seen}"; fi
 	fi
     fi
 
+    # Powered off hosts: on when nothing above failed
+    power=""
+    lastoff=""
+    if [ "${hstatus}" == "poweredoff" ]; then
+	prevpower=$(drsm_status_power_last "${statuslog}" | cut -f2)
+	if [ "${offline}" == "" ]; then
+	    power="on"
+	    echo "INFO - ${host} is back on, powered off mode" >> "${notes}"
+	    if [ "${HCONF[POWEREDOFF_ALERTS],,}" == "yes" ]; then quiet="0"; fi
+	else
+	    power="off"
+	fi
+	if [ "${prevpower}" != "${power}" ]; then
+	    drsm_status_append "${statuslog}" "${ETIME}" "${power}" "${offline:+no answer, ${offline}}"
+	    log "INFO - ${host} is ${power}, powered off mode"
+	fi
+	if [ "${power}" == "off" ]; then
+	    # Days off from the last run that found it on, else from when it
+	    # was set to powered off
+	    lastoff="${STATUS_SINCE:-${ETIME}}"
+	    laston=$(json_field last_on "${hostreports}/status.json")
+	    if [ "${laston}" != "" ] && [ "${laston}" -gt "${lastoff}" ]; then lastoff="${laston}"; fi
+	    days=$(((ETIME - lastoff) / 86400))
+	    dword="days"
+	    if [ "${days}" -eq 1 ]; then dword="day"; fi
+	    if [ "${days}" -ge "${offerrdays}" ]; then
+		echo "ERROR - ${host} has been powered off for ${days} ${dword} and is not patched." >> "${notes}"
+	    elif [ "${days}" -ge "${offwarndays}" ]; then
+		echo "WARNING - ${host} has been powered off for ${days} ${dword} and is not patched." >> "${notes}"
+	    else
+		echo "INFO - ${host} is powered off for ${days} ${dword}" >> "${notes}"
+	    fi
+	    # No plugins and no probe sections, a short report
+	    : > "${body}"
+	    PSTATE=()
+	    PSECS=()
+	    PLIST=()
+	fi
+    fi
+
+    # Remote plugins run on the host through its collector
+    if [ "${power}" == "off" ]; then
+	:
+    elif [ ${#remotes[@]} -eq 0 ]; then
+	:
+    elif [ "${host_down}" == "1" ]; then
+	echo "INFO - Skipping plugins, ${host} did not answer ping" >> "${body}"
+    elif [ "${HCONF[COLLECTOR]}" == "none" ]; then
+	echo "INFO - Skipping SSH system checks" >> "${body}"
+    elif [ ! -f "${DRSMHOME}/collectors/${collector}.sh" ]; then
+	echo "INFO - No ${collector} collector yet, skipping plugins on ${host}" >> "${body}"
+    elif [ "${connect}" == "fail" ]; then
+	echo "ERROR - System report script cannot connect to ${host} with collector ${collector}, ${HCONF[DESCRIPTION]}" | tee -a "${body}" "${logfile}"
+	if [ "${quiet}" == "0" ]; then has_errors="1"; fi
+    elif [ "${agentnote}" != "" ] && [ "${hstatus}" != "active" ]; then
+	# No checks on an old agent report. Active agent hosts still run
+	# the plugins on it as before (windows/checkin and linux/checkin
+	# warn at 48 hours and alert at 15 days), the dashboard shows them
+	# offline.
+	agentlevel="ERROR"
+	echo "${agentlevel} - ${agentnote}" >> "${notes}"
+	echo "INFO - Skipping plugins, the agent report is too old to check" >> "${body}"
+	# The agent report age, as the checkin plugins give it, for the
+	# dashboard and the DRCM takeover check (host_status.php)
+	echo "METRIC ${HCONF[COLLECTOR]}_report_age_seconds=$((ETIME - seen))" >> "${body}"
+    else
+	if ! collector_sync "${host}" "${remotes[@]}"; then
+	    echo "WARNING - Cannot copy plugins to ${host} with collector ${collector}" >> "${body}"
+	fi
+	job="${hostdir}/remote_job.sh"
+	job_start "${job}" "${COLLECTOR_BASE}"
+	for id in "${remotes[@]}"; do load_manifest "${id}"; job_line "${id}" check.sh >> "${job}"; done
+	collector_exec "${host}" "${job}" > "${hostdir}/remote_out.txt" 2>&1
+	parse_job "${hostdir}/remote_out.txt" "${body}" "${remotes[@]}"
+    fi
+
     {
+	cat "${headf}"
+	if [ -s "${notes}" ]; then cat "${notes}"; echo ""; fi
+	cat "${body}"
 	echo "INFO - End of ${host} system health check report"
 	echo ""
-    } >> "${report}"
+    } > "${report}"
 
-    hostreports="${SITEROOT}/systems/${host}"
+    laston=""
+    if [ "${power}" == "on" ]; then laston="${ETIME}"
+    elif [ "${power}" == "off" ]; then laston=$(json_field last_on "${hostreports}/status.json"); fi
     mkdir -p "${hostreports}/archive"
     cat "${report}" > "${hostreports}/${host}_report.txt"
     cat "${report}" > "${hostreports}/archive/${host}_report_${DATEEXT}.txt"
     write_status_json "${hostreports}/status.json"
-    drsm_history_append "${report}" "${hostreports}/${DRSM_HISTORY_FILE}"
-    cat "${report}" >> "${statusfile}"
+    if [ "${power}" != "off" ]; then drsm_history_append "${report}" "${hostreports}/${DRSM_HISTORY_FILE}"; fi
+    if [ "${quiet}" == "0" ]; then
+	cat "${report}" >> "${statusfile}"
+    else
+	# In the group report and the -e status report as one line, never
+	# in the errors that alert
+	sed -n 's/^\(ERROR\|WARNING\|INFO\) - /INFO - /p' "${notes}" >> "${quietfile}"
+    fi
     log "Checks complete on ${host}"
 done
 
@@ -762,6 +972,15 @@ if [ "${mode}" == "all" ]
 then
     if grep "ERROR - " "${statusfile}" >> "${errorfile}"; then has_errors="1"; fi
     if grep "WARNING - " "${statusfile}" >> "${errorfile}"; then has_warning="1"; fi
+    # Standby and powered off hosts, after the error check so they never
+    # alert
+    if [ -s "${quietfile}" ]; then
+	{
+	    echo "INFO - Hosts in standby or powered off mode, no alerts:"
+	    cat "${quietfile}"
+	    echo ""
+	} >> "${statusfile}"
+    fi
     if [ "${has_errors}" == "0" ] && [ "${has_warning}" == "0" ]; then
 	echo "System health check did not report any WARNINGS or ERRORS" > "${errorfile}"
     fi

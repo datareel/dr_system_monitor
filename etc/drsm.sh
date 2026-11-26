@@ -33,6 +33,14 @@ export TEMPfile_age=60
 export REPORTSfile_age=3
 # Days of metrics history kept for the trends page, see lib/drsm_history.sh
 export HISTORYdays=730
+# Host status (STATUS= in a host file, see PLUGINS.md "Host status"). A
+# site file or a host file can set each of these for its hosts.
+# Hours with no report before a host is offline on the dashboard
+export OFFLINE_HOURS=4
+# Days a powered off host can stay off before it is a warning, then an
+# error (not patched), on the dashboard only, never an alert
+export POWEREDOFF_WARN_DAYS=14
+export POWEREDOFF_ERROR_DAYS=30
 # Age off offline report files in days
 export OFFLINEfile_age=30
 # Age off database and system backups

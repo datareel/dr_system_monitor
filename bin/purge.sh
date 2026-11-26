@@ -6,7 +6,7 @@
 # Shell: BASH shell
 # Original Author(s): DataReel Software Development
 # File Creation Date: 05/25/2013
-# Date Last Modified: 10/23/2026
+# Date Last Modified: 11/26/2026
 #
 # Version control: 1.14
 #
@@ -61,10 +61,24 @@ if [ -d ${VARdir} ]; then
     } &> ${LOGdir}/var_purge.log
 fi
 
-# Age off report files
+# Age off report files. A host's status.log is never purged, and
+# decommissioned hosts keep everything: systems/<host>/ whose status.log
+# ends in decommissioned, and the old folders drsm_host_status.sh
+# --fresh moved to systems/.decommissioned/.
 if [ -d ${REPORTdir} ]; then
     echo "Purging ${REPORTdir}"
-    find ${REPORTdir} -type f -mtime +${REPORTSfile_age} ! -name metrics_history.tsv ! -name site.json ! -name org.json -print -delete &> ${LOGdir}/reports_purge.log
+    # shellcheck source=lib/drsm_status.sh
+    source "${DRSMHOME}/lib/drsm_status.sh"
+    keep=()
+    for d in "${REPORTdir}"/systems/* "${REPORTdir}"/orgs/*/*/systems/* "${REPORTdir}"/systems/.decommissioned "${REPORTdir}"/orgs/*/*/systems/.decommissioned
+    do
+	if [ ! -d "${d}" ]; then continue; fi
+	if [ "$(basename "${d}")" == ".decommissioned" ] || drsm_status_decommissioned "${d}"; then
+	    echo "Keeping decommissioned ${d}"
+	    keep+=(! -path "${d}/*")
+	fi
+    done
+    find ${REPORTdir} -type f "${keep[@]}" -mtime +${REPORTSfile_age} ! -name metrics_history.tsv ! -name ${DRSM_STATUS_LOG} ! -name site.json ! -name org.json -print -delete &> ${LOGdir}/reports_purge.log
 fi
 
 # Age off files in our offline report archive
