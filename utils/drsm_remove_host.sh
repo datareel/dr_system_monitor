@@ -6,7 +6,7 @@
 # Shell: BASH shell
 # Original Author(s): DataReel Software Development
 # File Creation Date: 10/26/2026
-# Date Last Modified: 10/26/2026
+# Date Last Modified: 11/26/2026
 #
 # Version control: 1.00
 #
@@ -54,6 +54,11 @@
 #   and *_systems.dat, used before the move to host files (saved to
 #   ${HOSTSdir}/removed/ first)
 #
+# To stop monitoring a host but keep its reports and metrics history
+# (trends), decommission it instead: utils/drsm_host_status.sh host
+# decommissioned. A host name used again later can then continue the
+# same history (--reuse) or start fresh (--fresh).
+#
 # The host drops out of the group reports on the next drsm_run.sh run.
 # A Web only copy fed by utils/drsm_web_sync.sh loses the host on the
 # next sync, which deletes files that are gone from ${REPORTdir}.
@@ -76,7 +81,7 @@ remote="0"
 keep="0"
 name=""
 list=""
-function usage() { sed -n '/^# Usage:/,/^#                   sites have a host/p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+function usage() { sed -n '/^# Usage:/,/^#                   sites have a host/p' "$0" | sed 's/^# \{0,1\}//'; echo ""; echo "To keep the reports and metrics history, decommission the host instead:"; echo "  utils/drsm_host_status.sh [--apply] [--note \"text\"] [org/site/]host decommissioned"; exit 1; }
 while [ $# -gt 0 ]; do
     case "${1}" in
 	--apply) apply="1" ;;
@@ -185,6 +190,7 @@ if [ "${apply}" == "1" ]; then
     echo "Removing ${label} from DRSM"
 else
     echo "Dry run, add --apply to remove ${label} from DRSM"
+    if [ "${keep}" == "0" ]; then echo "INFO - To keep its reports and metrics history, decommission it instead: drsm_host_status.sh ${label} decommissioned"; fi
 fi
 
 found="0"

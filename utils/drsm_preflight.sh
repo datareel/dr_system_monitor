@@ -6,7 +6,7 @@
 # Shell: BASH shell
 # Original Author(s): DataReel Software Development
 # File Creation Date: 11/18/2026
-# Date Last Modified: 11/18/2026
+# Date Last Modified: 11/26/2026
 #
 # Version control: 1.00
 #
@@ -94,7 +94,7 @@ ok "config file ${CONFIG_FILE}"
 
 # The config makes its temp folders when it is sourced. Read it in a
 # subshell where mkdir does nothing, so this check writes nothing.
-cfgvars="DRSMHOME WWWdir REPORTdir CONFIGdir LOGdir TEMPdir ALERTdir SYSADMIN_USERNAME SYSADMIN_GROUPNAME HOSTSdir PLUGINSdir"
+cfgvars="DRSMHOME WWWdir REPORTdir CONFIGdir LOGdir TEMPdir ALERTdir SYSADMIN_USERNAME SYSADMIN_GROUPNAME HOSTSdir PLUGINSdir POWEREDOFF_ERROR_DAYS"
 cfgout=$(
     function mkdir() { return 0; }
     # shellcheck disable=SC1090
@@ -209,6 +209,45 @@ if [ -d "${HOSTSdir}" ]; then
     done
     info "host files: ${nhosts} (${ndisabled} disabled)"
     for c in "${!coll[@]}"; do info "  collector ${c}: ${coll[${c}]}"; done
+    # Host status (STATUS=), the hosts that are not active by name. A
+    # powered off host off for longer than POWEREDOFF_ERROR_DAYS is not
+    # patched.
+    declare -A bystatus=() stnames=()
+    offmax="${POWEREDOFF_ERROR_DAYS:-30}"
+    if [[ ! "${offmax}" =~ ^[0-9]+$ ]]; then offmax=30; fi
+    for f in "${HOSTSdir}"/*.conf; do
+	[ -f "${f}" ] || continue
+	if [ "$(basename "${f}")" == "_defaults.conf" ]; then continue; fi
+	s=$(grep -E '^STATUS=' "${f}" | tail -n 1 | sed -E 's/^STATUS="?([^"#[:space:]]*)"?.*/\1/')
+	s="${s,,}"
+	if [ "${s}" == "" ]; then s="active"; fi
+	h=$(grep -E '^HOST=' "${f}" | tail -n 1 | sed -E 's/^HOST="?([^"#[:space:]]*)"?.*/\1/')
+	if [ "${h}" == "" ]; then h=$(basename "${f}" .conf); fi
+	bystatus[${s}]=$(( ${bystatus[${s}]:-0} + 1 ))
+	if [ "${s}" != "active" ]; then stnames[${s}]="${stnames[${s}]} ${h}"; fi
+	case "${s}" in
+	    active|standby|decommissioned) ;;
+	    poweredoff)
+		# Days off from the host's status.json: the last run that found
+		# it on, else when it was set to powered off
+		for d in "${REPORTdir}/systems/${h}" "${REPORTdir}"/orgs/*/*/systems/"${h}"; do
+		    [ -f "${d}/status.json" ] || continue
+		    since=$(grep -o '"status_since":[0-9]*' "${d}/status.json" | head -n 1 | cut -d: -f2)
+		    laston=$(grep -o '"last_on":[0-9]*' "${d}/status.json" | head -n 1 | cut -d: -f2)
+		    power=$(grep -o '"power":"[a-z]*"' "${d}/status.json" | head -n 1 | cut -d'"' -f4)
+		    if [ "${laston:-0}" -gt "${since:-0}" ]; then since="${laston}"; fi
+		    if [ "${power}" == "off" ] && [ "${since:-0}" -gt 0 ]; then
+			days=$(( ($(date +%s) - since) / 86400 ))
+			if [ "${days}" -ge "${offmax}" ]; then warn "${h} has been powered off for ${days} days and is not patched"; fi
+		    fi
+		done
+		;;
+	    *) warn "${f} has STATUS=${s}, not active, standby, poweredoff or decommissioned" ;;
+	esac
+    done
+    for s in active standby poweredoff decommissioned; do
+	if [ "${bystatus[${s}]:-0}" -gt 0 ]; then info "  status ${s}: ${bystatus[${s}]}${stnames[${s}]:+ (${stnames[${s}]# })}"; fi
+    done
     if [ -f "${HOSTSdir}/_defaults.conf" ]; then ok "${HOSTSdir}/_defaults.conf"; else warn "no ${HOSTSdir}/_defaults.conf"; fi
 elif [ -f "${CONFIGdir}/systems.dat" ]; then
     warn "no host files, systems.dat is used (utils/migrate_systems_dat.sh converts it)"
