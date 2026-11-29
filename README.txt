@@ -272,6 +272,28 @@ the host over SSH, or --keep-reports to keep the reports. The group
 reports drop the host on the next run, and a hosted dashboard fed by
 utils/drsm_web_sync.sh drops it on the next sync.
 
+To stop checking a host but keep its reports and trends history,
+decommission it instead (see "Host status" below).
+
+Host status:
+-----------
+STATUS= in a host file is active (the default), standby (checked,
+never alerts), poweredoff (tried every run, no alerts, a warning at 14
+and an error at 30 days off on the dashboard) or decommissioned (not
+run, reports and history kept). utils/drsm_host_status.sh shows and
+sets it, dry run until --apply:
+
+$ ~/drsm/utils/drsm_host_status.sh vm4
+$ ~/drsm/utils/drsm_host_status.sh --apply --note "spare" vm4 standby
+$ ~/drsm/utils/drsm_host_status.sh --apply --note "retired" vm4 decommissioned
+
+A host that has not reported for OFFLINE_HOURS (default 4, set in
+~/.drsm.sh, a site file or the host file) is Offline on the dashboard.
+From 1.36 an active Windows or Linux agent host whose agent report is
+that old sends an error alert, so give laptops and VMs that are often
+off STATUS=poweredoff or a larger OFFLINE_HOURS. See PLUGINS.md, "Host
+status".
+
 Web Server Setup:
 -------------------
 On your workstation or server running the DRSM package you will need

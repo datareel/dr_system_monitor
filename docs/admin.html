@@ -117,6 +117,7 @@ core_cpu_TIMEOUT=60</code></pre>
 <li><code>drsm_run.sh -l</code>, then one run with <code>-n</code>.</li>
 </ol>
 <p>The full steps, with roll back and the move from <code>system_check.sh</code>, are in <a href="ai/upgrade.md">docs/ai/upgrade.md</a>.</p>
+<div class="callout"><p><strong>Upgrading to 1.36:</strong> an active Windows or Linux agent host whose agent report is older than <code>OFFLINE_HOURS</code> (4 hours) now sends an error alert. Before the upgrade, find the agent hosts that are often off (laptops, test VMs) and give each <code>STATUS=poweredoff</code> or a larger <code>OFFLINE_HOURS</code> in its host file. <code>utils/drsm_preflight.sh</code> from 1.36 lists the hosts by status. See <a href="#host-status">Host status</a>.</p></div>
 
 <h2 id="trouble">Troubleshooting</h2>
 <div class="table-wrap"><table><thead><tr><th>Symptom</th><th>Look at</th></tr></thead><tbody>

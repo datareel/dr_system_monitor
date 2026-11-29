@@ -464,7 +464,14 @@ $ bash ~/git/dr_system_monitor-<new>/utils/drsm_preflight.sh --source=$HOME/git/
 
    It shows how many files differ and lists edited release
    `plugin.conf` files that `install.sh` will replace. Hand every WARN
-   to the admin. Fix every FAIL first.
+. Upgrading to 1.36 or later: an active Windows or Linux agent host
+   (`COLLECTOR=wra` or `lra`) whose agent report is older than
+   `OFFLINE_HOURS` (default 4) sends an error alert from the first
+   run. List the agent hosts and the age of their last agent report,
+   and hand the admin every one older than 4 hours that is not meant
+   to alert (laptops and VMs that are often off). The admin gives each
+   `STATUS=poweredoff` or a larger `OFFLINE_HOURS` in its host file
+   before the install (PLUGINS.md "Host status").
 
 ## 2. Back up
 
