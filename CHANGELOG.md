@@ -18,7 +18,7 @@ DEVIATIONS.md D1, D3, D4, D6, D10, D14):
   dashboard layout, with a plain file link.
 - Overview paging or lazy host cards for sites with hundreds of hosts.
 
-## 1.36 - not released yet
+## 1.36 - 2026-11-28
 
 ### Added
 
